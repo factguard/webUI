@@ -273,6 +273,8 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
       query: response.query,
       targetDate: response.targetDate,
       targetTime: response.targetTime,
+      lang: response.lang,
+      detectedLang: response.detectedLang,
       results: response.results,
       aiAnswer: response.aiAnswer,
     };

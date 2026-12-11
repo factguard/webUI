@@ -1,5 +1,6 @@
 import type {
   AlternativePlace,
+  McpLang,
   McpSource,
   PlaceVerificationResult,
   TransitSegment,
@@ -33,6 +34,29 @@ export interface SeoulPlaceRecord {
 }
 
 export const KOREAN_WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"] as const;
+export const ENGLISH_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+export const KASI_PUBLIC_HOLIDAYS_2026_EN: Record<string, string> = {
+  "2026-01-01": "New Year's Day",
+  "2026-02-16": "Seollal Holiday",
+  "2026-02-17": "Seollal (Lunar New Year)",
+  "2026-02-18": "Seollal Holiday",
+  "2026-03-01": "Independence Movement Day",
+  "2026-03-02": "Substitute Holiday (Mar 1)",
+  "2026-05-05": "Children's Day",
+  "2026-05-24": "Buddha's Birthday",
+  "2026-05-25": "Substitute Holiday (Buddha's Birthday)",
+  "2026-06-06": "Memorial Day",
+  "2026-08-15": "Liberation Day",
+  "2026-08-17": "Substitute Holiday (Liberation Day)",
+  "2026-09-24": "Chuseok Holiday",
+  "2026-09-25": "Chuseok",
+  "2026-09-26": "Chuseok Holiday",
+  "2026-10-03": "National Foundation Day",
+  "2026-10-05": "Substitute Holiday (Oct 3)",
+  "2026-10-09": "Hangeul Day",
+  "2026-12-25": "Christmas Day",
+};
 
 /** KASI 2026 공휴일 마스터 (결정론적 기준) */
 export const KASI_PUBLIC_HOLIDAYS_2026: Record<string, string> = {
@@ -396,7 +420,218 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   },
 ];
 
-export function parseDateInfo(dateStr?: string): {
+interface SeoulPlaceEnglishMeta {
+  name: string;
+  category: string;
+  district: string;
+  address: string;
+  closedDays: string;
+  operatingHours: string;
+  breakTime?: string;
+  lastOrder?: string;
+  nightOpeningNote?: string;
+  verificationNotes: string[];
+}
+
+const SEOUL_PLACE_EN_META: Record<string, SeoulPlaceEnglishMeta> = {
+  gyeongbokgung: {
+    name: "Gyeongbokgung Palace",
+    category: "Royal Palace · Cultural Heritage",
+    district: "Jongno-gu",
+    address: "161 Sajik-ro, Jongno-gu, Seoul",
+    closedDays: "Closed every Tuesday",
+    operatingHours: "09:00 - 17:00 (Winter Nov-Feb, last entry 16:00)",
+    lastOrder: "Last entry 16:00",
+    nightOpeningNote: "Winter night viewing closed (seasonal spring/autumn reservation only)",
+    verificationNotes: [
+      "Closed every Tuesday; open on Mondays.",
+      "Winter closing at 17:00 with last admission at 16:00.",
+    ],
+  },
+  changdeokgung: {
+    name: "Changdeokgung Palace & Secret Garden",
+    category: "Royal Palace · UNESCO Heritage",
+    district: "Jongno-gu",
+    address: "99 Yulgok-ro, Jongno-gu, Seoul",
+    closedDays: "Closed every Monday",
+    operatingHours: "09:00 - 17:30 (Winter, last entry 16:30)",
+    lastOrder: "Last entry 16:30",
+    nightOpeningNote: "Moonlight Tour operates only during spring/autumn ticketed seasons",
+    verificationNotes: [
+      "Closed every Monday (both Palace and Secret Garden).",
+      "Secret Garden requires separate timed reservation.",
+    ],
+  },
+  deoksugung: {
+    name: "Deoksugung Palace",
+    category: "Royal Palace · Cultural Heritage",
+    district: "Jung-gu",
+    address: "99 Sejong-daero, Jung-gu, Seoul",
+    closedDays: "Closed every Monday",
+    operatingHours: "09:00 - 21:00 (Night opening Tue-Sun, last entry 20:00)",
+    lastOrder: "Last entry 20:00",
+    nightOpeningNote: "Open for night viewing until 21:00 (Tue-Sun, closed Mon)",
+    verificationNotes: [
+      "Closed every Monday; open until 21:00 Tue-Sun.",
+    ],
+  },
+  changgyeonggung: {
+    name: "Changgyeonggung Palace",
+    category: "Royal Palace · Cultural Heritage",
+    district: "Jongno-gu",
+    address: "185 Changgyeonggung-ro, Jongno-gu, Seoul",
+    closedDays: "Closed every Monday",
+    operatingHours: "09:00 - 21:00 (Night opening, last entry 20:00)",
+    lastOrder: "Last entry 20:00",
+    nightOpeningNote: "Open for night viewing until 21:00 (Tue-Sun, closed Mon)",
+    verificationNotes: ["Closed every Monday; open until 21:00 Tue-Sun."],
+  },
+  jongmyo: {
+    name: "Jongmyo Shrine",
+    category: "UNESCO Heritage · Royal Shrine",
+    district: "Jongno-gu",
+    address: "157 Jong-ro, Jongno-gu, Seoul",
+    closedDays: "Closed every Tuesday",
+    operatingHours: "09:00 - 17:30 (Winter, last entry 16:30)",
+    lastOrder: "Last entry 16:30",
+    nightOpeningNote: "No night opening",
+    verificationNotes: [
+      "Closed every Tuesday; open on Mondays (UNESCO World Heritage).",
+    ],
+  },
+  "national-palace-museum": {
+    name: "National Palace Museum of Korea",
+    category: "Museum · Joseon Royal Heritage",
+    district: "Jongno-gu",
+    address: "12 Hyoja-ro, Jongno-gu, Seoul",
+    closedDays: "Open year-round (closed Jan 1, Seollal, Chuseok)",
+    operatingHours: "10:00 - 18:00 (Wed & Sat until 21:00, last entry 30 min prior)",
+    lastOrder: "Last entry 17:30",
+    nightOpeningNote: "Extended evening hours until 21:00 on Wed & Sat",
+    verificationNotes: [
+      "Open on Mondays; 4-minute walk west of Gyeongbokgung Palace.",
+    ],
+  },
+  "gwanghwamun-gukbap": {
+    name: "Gwanghwamun Gukbap",
+    category: "Korean Cuisine · Michelin Bib Gourmand",
+    district: "Jung-gu",
+    address: "53 Sejong-daero 21-gil, Jung-gu, Seoul",
+    closedDays: "Closed every Sunday",
+    operatingHours: "11:30 - 21:30 (Break 14:30 - 17:30)",
+    breakTime: "14:30 - 17:30 (Mon-Sat break time)",
+    lastOrder: "Lunch 14:00 / Dinner 20:50",
+    verificationNotes: [
+      "Break time 14:30-17:30 with lunch last order at 14:00.",
+    ],
+  },
+  "gwanghwamun-mijin": {
+    name: "Gwanghwamun Mijin",
+    category: "Korean Cuisine · Heritage Restaurant",
+    district: "Jongno-gu",
+    address: "19 Jong-ro, Jongno-gu, Seoul",
+    closedDays: "Open year-round (except major holiday days)",
+    operatingHours: "10:30 - 21:00 (No break time)",
+    lastOrder: "Last order 20:30",
+    verificationNotes: ["No afternoon break time; reliable for late lunch."],
+  },
+  tosokchon: {
+    name: "Tosokchon Samgyetang",
+    category: "Korean Cuisine · Seochon",
+    district: "Jongno-gu",
+    address: "5 Jahamun-ro 5-gil, Jongno-gu, Seoul",
+    closedDays: "Open year-round",
+    operatingHours: "10:00 - 22:00 (No break time)",
+    lastOrder: "Last order 21:00",
+    verificationNotes: ["7-minute walk from Gyeongbokgung; no break time."],
+  },
+  "bukchon-hanok": {
+    name: "Bukchon Hanok Village",
+    category: "Historic Village · Walking Course",
+    district: "Jongno-gu",
+    address: "37 Gyedong-gil area, Jongno-gu, Seoul",
+    closedDays: "Open daily (tourist curfew enforced)",
+    operatingHours: "10:00 - 17:00 (Red-zone tourist visiting hours)",
+    verificationNotes: ["Tourist entry restricted outside 10:00-17:00."],
+  },
+  "insadong-ssamziegil": {
+    name: "Insadong Street · Ssamziegil",
+    category: "Cultural Complex · Traditional Street",
+    district: "Jongno-gu",
+    address: "44 Insadong-gil, Jongno-gu, Seoul",
+    closedDays: "Open year-round (except Seollal & Chuseok day)",
+    operatingHours: "10:30 - 20:30",
+    verificationNotes: ["Open on Mondays; walkable from Jongmyo and Cheonggyecheon."],
+  },
+  cheonggyecheon: {
+    name: "Cheonggyecheon Stream · Gwanghwamun Square",
+    category: "Urban Plaza · Night Walk",
+    district: "Jung-gu · Jongno-gu",
+    address: "175 Sejong-daero to 1 Cheonggyecheon-ro, Seoul",
+    closedDays: "Open 24/7 year-round",
+    operatingHours: "Open 24 hours (Winter lighting 17:30 - 22:00)",
+    nightOpeningNote: "Evening illumination runs from 17:30 in winter",
+    verificationNotes: ["Open year-round except during severe weather advisories."],
+  },
+  "seoul-museum-of-history": {
+    name: "Seoul Museum of History",
+    category: "Museum · Municipal Cultural Facility",
+    district: "Jongno-gu",
+    address: "55 Saemunan-ro, Jongno-gu, Seoul",
+    closedDays: "Closed every Monday",
+    operatingHours: "09:00 - 18:00 (Fri until 21:00)",
+    verificationNotes: ["Closed every Monday; National Palace Museum is open on Mondays."],
+  },
+  "n-seoul-tower": {
+    name: "N Seoul Tower Observatory",
+    category: "Observatory · Night View",
+    district: "Yongsan-gu",
+    address: "105 Namsangongwon-gil, Yongsan-gu, Seoul",
+    closedDays: "Open year-round",
+    operatingHours: "10:00 - 22:30 (Fri-Sat until 23:00, last entry 30 min prior)",
+    lastOrder: "Last entry 22:00",
+    nightOpeningNote: "Night observatory open daily until 22:30",
+    verificationNotes: ["Open daily for evening and night visits."],
+  },
+  "kkangtong-mandu": {
+    name: "Anguk Kkangtong Mandu",
+    category: "Korean Cuisine · Michelin Bib Gourmand",
+    district: "Jongno-gu",
+    address: "5-6 Bukchon-ro 2-gil, Jongno-gu, Seoul",
+    closedDays: "Closed every Sunday",
+    operatingHours: "11:30 - 21:00 (Break 15:30 - 17:00)",
+    breakTime: "15:30 - 17:00 (Weekday break time)",
+    lastOrder: "Lunch 15:00 / Dinner 20:20",
+    verificationNotes: ["Weekday break time 15:30-17:00; 3-minute walk from Anguk Station Exit 2."],
+  },
+};
+
+export function getLocalizedPlaceMeta(
+  place: SeoulPlaceRecord,
+  lang: McpLang = "ko"
+) {
+  if (lang === "en") {
+    const en = SEOUL_PLACE_EN_META[place.id];
+    if (en) return en;
+  }
+  return {
+    name: place.name,
+    category: place.category,
+    district: place.district,
+    address: place.address,
+    closedDays: place.closedDaysText,
+    operatingHours: place.operatingHoursText,
+    breakTime: place.breakTimeText,
+    lastOrder: place.lastOrderText,
+    nightOpeningNote: place.nightOpeningNote,
+    verificationNotes: place.verificationNotes,
+  };
+}
+
+export function parseDateInfo(
+  dateStr?: string,
+  lang: McpLang = "ko"
+): {
   date: string;
   weekday: number;
   dayOfWeekLabel: string;
@@ -409,8 +644,12 @@ export function parseDateInfo(dateStr?: string): {
   const [y, m, d] = safeDate.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   const weekday = dt.getUTCDay();
-  const dayOfWeekLabel = KOREAN_WEEKDAYS[weekday];
-  const holidayName = KASI_PUBLIC_HOLIDAYS_2026[safeDate];
+  const dayOfWeekLabel =
+    lang === "en" ? ENGLISH_WEEKDAYS[weekday] : KOREAN_WEEKDAYS[weekday];
+  const holidayName =
+    lang === "en"
+      ? KASI_PUBLIC_HOLIDAYS_2026_EN[safeDate]
+      : KASI_PUBLIC_HOLIDAYS_2026[safeDate];
   return { date: safeDate, weekday, dayOfWeekLabel, holidayName };
 }
 
@@ -426,9 +665,12 @@ export function parseTimeToDecimal(timeStr?: string): number | undefined {
 
 export function estimateOdsayTransit(
   from: SeoulPlaceRecord | undefined,
-  to: SeoulPlaceRecord | undefined
+  to: SeoulPlaceRecord | undefined,
+  lang: McpLang = "ko"
 ): TransitSegment | undefined {
   if (!from || !to || from.id === to.id) return undefined;
+  const fromMeta = getLocalizedPlaceMeta(from, lang);
+  const toMeta = getLocalizedPlaceMeta(to, lang);
   const R = 6371;
   const dLat = ((to.lat - from.lat) * Math.PI) / 180;
   const dLng = ((to.lng - from.lng) * Math.PI) / 180;
@@ -444,20 +686,28 @@ export function estimateOdsayTransit(
     const minutes = Math.max(4, Math.round((walkKm / 4.2) * 60));
     const meters = Math.round(walkKm * 1000);
     return {
-      mode: "도보",
+      mode: lang === "en" ? "Walk" : "도보",
       durationMinutes: minutes,
       distanceLabel: meters >= 1000 ? `${(meters / 1000).toFixed(1)}km` : `${meters}m`,
-      routeSummary: `${from.name} -> ${to.name} 도보 ${minutes}분`,
+      routeSummary:
+        lang === "en"
+          ? `${fromMeta.name} -> ${toMeta.name} Walk ${minutes} min`
+          : `${fromMeta.name} -> ${toMeta.name} 도보 ${minutes}분`,
       source: "ODsay 경로",
     };
   }
   const minutes = Math.max(12, Math.round(walkKm * 5.2 + 6));
+  const isSubway = walkKm > 2.5;
   return {
-    mode: walkKm > 2.5 ? "지하철" : "버스",
+    mode: lang === "en" ? (isSubway ? "Subway" : "Bus") : isSubway ? "지하철" : "버스",
     durationMinutes: minutes,
     distanceLabel: `${walkKm.toFixed(1)}km`,
     routeSummary:
-      walkKm > 2.5
+      lang === "en"
+        ? isSubway
+          ? `Subway approx. ${minutes} min`
+          : `City bus approx. ${minutes} min`
+        : isSubway
         ? `지하철 3호선·5호선 연계 약 ${minutes}분`
         : `종로 도심 간선버스 연계 약 ${minutes}분`,
     source: "ODsay 경로",
@@ -496,38 +746,56 @@ export function evaluatePlaceDeterministic(
   place: SeoulPlaceRecord,
   dateStr: string,
   timeStr?: string,
-  options?: { isNightQuery?: boolean; isBreakTimeQuery?: boolean }
+  options?: { isNightQuery?: boolean; isBreakTimeQuery?: boolean; lang?: McpLang }
 ): PlaceVerificationResult {
-  const { date, weekday, dayOfWeekLabel, holidayName } = parseDateInfo(dateStr);
+  const lang: McpLang = options?.lang ?? "ko";
+  const isEn = lang === "en";
+  const meta = getLocalizedPlaceMeta(place, lang);
+  const { date, weekday, dayOfWeekLabel, holidayName } = parseDateInfo(
+    dateStr,
+    lang
+  );
   const timeVal = parseTimeToDecimal(timeStr);
   const sources: McpSource[] = ["Visit Seoul", "KASI 공휴일"];
 
   let status: VerificationStatus = "OPEN";
-  let statusLabel = "정상 운영";
-  let reason = `${date} (${dayOfWeekLabel}) 기준 정상 운영이 확인되었습니다. (${place.operatingHoursText})`;
+  let statusLabel = isEn ? "Open" : "정상 운영";
+  let reason = isEn
+    ? `Confirmed open on ${date} (${dayOfWeekLabel}). (${meta.operatingHours})`
+    : `${date} (${dayOfWeekLabel}) 기준 정상 운영이 확인되었습니다. (${meta.operatingHours})`;
 
   // 1. Check regular closed weekday
   if (place.closedWeekdays.includes(weekday)) {
     status = "CLOSED";
-    statusLabel = `${dayOfWeekLabel}요일 휴무`;
-    reason = `${place.closedDaysText}에 해당하여 ${date} (${dayOfWeekLabel})에는 방문이 불가합니다.`;
+    statusLabel = isEn ? `Closed (${dayOfWeekLabel})` : `${dayOfWeekLabel}요일 휴무`;
+    reason = isEn
+      ? `${meta.closedDays} — closed on ${date} (${dayOfWeekLabel}).`
+      : `${meta.closedDays}에 해당하여 ${date} (${dayOfWeekLabel})에는 방문이 불가합니다.`;
   } else if (holidayName && !place.openOnPublicHoliday) {
     status = "CLOSED";
-    statusLabel = "휴무일 충돌";
-    reason = `KASI 공휴일(${holidayName}) 기준 휴무 대상 매장입니다.`;
+    statusLabel = isEn ? "Holiday Closure" : "휴무일 충돌";
+    reason = isEn
+      ? `Closed on public holiday (${holidayName}) per KASI calendar.`
+      : `KASI 공휴일(${holidayName}) 기준 휴무 대상 매장입니다.`;
   } else if (options?.isNightQuery) {
     if (place.closeHour >= 21) {
       status = "OPEN";
-      statusLabel = "정상 운영";
-      reason = place.nightOpeningNote
-        ? `${place.nightOpeningNote} — ${date} (${dayOfWeekLabel}) 야간 방문 가능합니다.`
-        : `${place.operatingHoursText} 기준 야간 이용이 가능합니다.`;
+      statusLabel = isEn ? "Open" : "정상 운영";
+      reason = meta.nightOpeningNote
+        ? isEn
+          ? `${meta.nightOpeningNote} — evening visit available on ${date} (${dayOfWeekLabel}).`
+          : `${meta.nightOpeningNote} — ${date} (${dayOfWeekLabel}) 야간 방문 가능합니다.`
+        : isEn
+        ? `Evening visit available (${meta.operatingHours}).`
+        : `${meta.operatingHours} 기준 야간 이용이 가능합니다.`;
     } else {
       status = "CAUTION";
-      statusLabel = "동선·시간 주의";
+      statusLabel = isEn ? "Hours Caution" : "동선·시간 주의";
       reason =
-        place.nightOpeningNote ??
-        `동절기 운영 마감(${place.operatingHoursText})으로 야간 관람이 불가합니다.`;
+        meta.nightOpeningNote ??
+        (isEn
+          ? `Night viewing unavailable due to closing hours (${meta.operatingHours}).`
+          : `동절기 운영 마감(${meta.operatingHours})으로 야간 관람이 불가합니다.`);
     }
   } else if (timeVal !== undefined) {
     // 2. Check break time
@@ -538,17 +806,23 @@ export function evaluatePlaceDeterministic(
       timeVal < place.breakEnd
     ) {
       status = "CAUTION";
-      statusLabel = "브레이크타임 주의";
-      reason = `요청 시각(${timeStr})이 브레이크타임(${place.breakTimeText}) 또는 라스트오더 마감 구간과 겹칩니다.`;
+      statusLabel = isEn ? "Break Time Caution" : "브레이크타임 주의";
+      reason = isEn
+        ? `Requested time (${timeStr}) overlaps with break time (${meta.breakTime}) or last order cutoff.`
+        : `요청 시각(${timeStr})이 브레이크타임(${meta.breakTime}) 또는 라스트오더 마감 구간과 겹칩니다.`;
     } else if (timeVal < place.openHour || timeVal >= place.closeHour - 0.5) {
       status = "CAUTION";
-      statusLabel = "동선·시간 주의";
-      reason = `요청 시각(${timeStr})이 운영 시간(${place.operatingHoursText}) 외이거나 입장 마감 직전입니다.`;
+      statusLabel = isEn ? "Hours Caution" : "동선·시간 주의";
+      reason = isEn
+        ? `Requested time (${timeStr}) is outside operating hours (${meta.operatingHours}) or close to last admission.`
+        : `요청 시각(${timeStr})이 운영 시간(${meta.operatingHours}) 외이거나 입장 마감 직전입니다.`;
     }
-  } else if (options?.isBreakTimeQuery && place.breakTimeText) {
+  } else if (options?.isBreakTimeQuery && meta.breakTime) {
     status = "CAUTION";
-    statusLabel = "브레이크타임 주의";
-    reason = `평일 브레이크타임(${place.breakTimeText})이 있어 점심 14:00 이전 또는 저녁 17:30 이후 방문이 필요합니다.`;
+    statusLabel = isEn ? "Break Time Caution" : "브레이크타임 주의";
+    reason = isEn
+      ? `Break time applies (${meta.breakTime}); plan to visit before lunch last order or after break time.`
+      : `평일 브레이크타임(${meta.breakTime})이 있어 점심 14:00 이전 또는 저녁 17:30 이후 방문이 필요합니다.`;
   }
 
   const alternatives: AlternativePlace[] = place.similarIds
@@ -557,40 +831,50 @@ export function evaluatePlaceDeterministic(
     .filter((alt) => !alt.closedWeekdays.includes(weekday))
     .slice(0, 2)
     .map((alt) => {
-      const seg = estimateOdsayTransit(place, alt);
+      const altMeta = getLocalizedPlaceMeta(alt, lang);
+      const seg = estimateOdsayTransit(place, alt, lang);
       return {
         id: alt.id,
-        name: alt.name,
-        category: alt.category,
-        operatingHours: alt.operatingHoursText,
-        closedDays: alt.closedDaysText,
-        distanceNote: seg ? `${seg.mode} ${seg.durationMinutes}분 (${seg.distanceLabel})` : `${alt.district} 인접`,
-        reason: `${date} (${dayOfWeekLabel}) 정상 운영 확인 · ${alt.closedDaysText}`,
+        name: altMeta.name,
+        category: altMeta.category,
+        operatingHours: altMeta.operatingHours,
+        closedDays: altMeta.closedDays,
+        distanceNote: seg
+          ? isEn
+            ? `${seg.mode} ${seg.durationMinutes} min (${seg.distanceLabel})`
+            : `${seg.mode} ${seg.durationMinutes}분 (${seg.distanceLabel})`
+          : isEn
+          ? `Near ${altMeta.district}`
+          : `${altMeta.district} 인접`,
+        reason: isEn
+          ? `Open on ${date} (${dayOfWeekLabel}) · ${altMeta.closedDays}`
+          : `${date} (${dayOfWeekLabel}) 정상 운영 확인 · ${altMeta.closedDays}`,
         status: "OPEN",
       };
     });
 
   return {
     id: `${place.id}-${date}-${timeStr ?? "any"}`,
-    placeName: place.name,
-    category: place.category,
-    district: place.district,
-    address: place.address,
+    placeName: meta.name,
+    category: meta.category,
+    district: meta.district,
+    address: meta.address,
     queryDate: date,
     dayOfWeekLabel,
     queryTime: timeStr,
     status,
     statusLabel,
-    operatingHours: place.operatingHoursText,
-    breakTime: place.breakTimeText,
-    lastOrder: place.lastOrderText,
-    closedDays: place.closedDaysText,
-    nightOpeningNote: place.nightOpeningNote,
+    operatingHours: meta.operatingHours,
+    breakTime: meta.breakTime,
+    lastOrder: meta.lastOrder,
+    closedDays: meta.closedDays,
+    nightOpeningNote: meta.nightOpeningNote,
     isPublicHoliday: Boolean(holidayName),
     publicHolidayName: holidayName,
     reason,
-    verificationNotes: place.verificationNotes,
+    verificationNotes: meta.verificationNotes,
     sources,
     alternatives,
+    lang,
   };
 }

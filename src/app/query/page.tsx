@@ -295,11 +295,12 @@ export default function QueryPage() {
 
         {queryHistory.map((turn) => {
           const isComparison = turn.results.length >= 2;
+          const isEn = turn.lang === "en";
           return (
             <section
               key={turn.id}
               className="space-y-3"
-              aria-label="질의 검증 결과"
+              aria-label={isEn ? "Verification Result" : "질의 검증 결과"}
             >
               {/* User Query Bubble */}
               <div className="flex justify-end">
@@ -308,7 +309,10 @@ export default function QueryPage() {
                     {turn.query}
                   </p>
                   <div className="mt-1.5 flex items-center justify-end gap-2 text-[10px] text-blue-100">
-                    <span>기준일 {turn.targetDate.replace(/-/g, ".")}</span>
+                    <span>
+                      {isEn ? "Date" : "기준일"}{" "}
+                      {turn.targetDate.replace(/-/g, ".")}
+                    </span>
                     {turn.targetTime && <span>· {turn.targetTime}</span>}
                     <span>· {turn.createdAt}</span>
                   </div>
@@ -321,14 +325,16 @@ export default function QueryPage() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D4ED8]">
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>AI 팩트 기반 답변</span>
+                      <span>
+                        {isEn ? "AI Fact-Grounded Answer" : "AI 팩트 기반 답변"}
+                      </span>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-semibold text-[#1D4ED8]">
                         {turn.aiAnswer.model}
                       </span>
                       <span className="text-[10px] text-slate-400">
-                        MCP 검증 데이터 근거
+                        {isEn ? "Grounded in MCP Data" : "MCP 검증 데이터 근거"}
                       </span>
                     </div>
                   </div>
@@ -342,11 +348,17 @@ export default function QueryPage() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[11px] font-semibold text-slate-500">
-                    MCP 공식 검증 근거
-                    {isComparison ? ` (${turn.results.length}곳 비교)` : ""}
+                    {isEn ? "MCP Verified Evidence" : "MCP 공식 검증 근거"}
+                    {isComparison
+                      ? isEn
+                        ? ` (${turn.results.length} places compared)`
+                        : ` (${turn.results.length}곳 비교)`
+                      : ""}
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    추측 배제 · 공식 데이터 기반
+                    {isEn
+                      ? "No Hallucination · Official Data"
+                      : "추측 배제 · 공식 데이터 기반"}
                   </span>
                 </div>
 

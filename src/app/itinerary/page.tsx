@@ -33,9 +33,11 @@ import type { ItineraryProposal, ItineraryStop } from "@/lib/types";
 function TimelineCardList({
   stops,
   isAppliedView,
+  isEn,
 }: {
   stops: ItineraryStop[];
   isAppliedView: boolean;
+  isEn: boolean;
 }) {
   return (
     <ol className="relative space-y-4">
@@ -55,7 +57,10 @@ function TimelineCardList({
             : "border-slate-200 bg-white";
 
         const TransitIcon =
-          stop.transitFromPrev?.mode === "도보" ? Footprints : TrainFront;
+          stop.transitFromPrev?.mode === "도보" ||
+          stop.transitFromPrev?.mode === "Walk"
+            ? Footprints
+            : TrainFront;
 
         return (
           <li key={stop.id} className="relative flex gap-3.5">
@@ -78,8 +83,9 @@ function TimelineCardList({
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-600">
                   <TransitIcon className="w-3 h-3 text-slate-500" />
                   <span>
-                    {stop.transitFromPrev.mode} {stop.transitFromPrev.durationMinutes}분 (
-                    {stop.transitFromPrev.distanceLabel})
+                    {isEn
+                      ? `${stop.transitFromPrev.mode} ${stop.transitFromPrev.durationMinutes} min (${stop.transitFromPrev.distanceLabel})`
+                      : `${stop.transitFromPrev.mode} ${stop.transitFromPrev.durationMinutes}분 (${stop.transitFromPrev.distanceLabel})`}
                   </span>
                   <span className="text-slate-400">· ODsay</span>
                 </div>
@@ -112,7 +118,9 @@ function TimelineCardList({
                     status={stop.status}
                     label={
                       isAppliedView && stop.status === "OPEN"
-                        ? "검증 완료"
+                        ? isEn
+                          ? "Verified"
+                          : "검증 완료"
                         : stop.statusLabel
                     }
                     size="md"
@@ -132,7 +140,7 @@ function TimelineCardList({
                   <p className="font-semibold">{stop.reason}</p>
                   {stop.memo && (
                     <p className="mt-1 text-[11px] font-medium text-slate-600">
-                      파싱 메모: {stop.memo}
+                      {isEn ? `Memo: ${stop.memo}` : `파싱 메모: ${stop.memo}`}
                     </p>
                   )}
                   {stop.detailNote && !stop.memo && (
@@ -145,10 +153,12 @@ function TimelineCardList({
                 {/* Operational Meta */}
                 <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                   <div className="space-x-2">
-                    <span>운영: {stop.operatingHours}</span>
+                    <span>
+                      {isEn ? "Hours:" : "운영:"} {stop.operatingHours}
+                    </span>
                     {stop.breakTime && (
                       <span className="text-amber-700 font-semibold">
-                        · 브레이크타임 {stop.breakTime}
+                        · {isEn ? "Break Time" : "브레이크타임"} {stop.breakTime}
                       </span>
                     )}
                   </div>
@@ -158,7 +168,13 @@ function TimelineCardList({
                         key={src}
                         className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium"
                       >
-                        {src}
+                        {isEn
+                          ? src === "KASI 공휴일"
+                            ? "KASI Holidays"
+                            : src === "ODsay 경로"
+                            ? "ODsay Transit"
+                            : src
+                          : src}
                       </span>
                     ))}
                   </div>
@@ -184,6 +200,7 @@ function ConflictResolutionPanel({
   onApplySelected,
   onRevertOriginal,
   isMobileMode,
+  isEn,
 }: {
   proposals: ItineraryProposal[];
   selectedProposalId: string;
@@ -196,6 +213,7 @@ function ConflictResolutionPanel({
   onApplySelected: () => void;
   onRevertOriginal: () => void;
   isMobileMode: boolean;
+  isEn: boolean;
 }) {
   const selectedProposal =
     proposals.find((p) => p.id === selectedProposalId) ?? proposals[0];
@@ -207,10 +225,14 @@ function ConflictResolutionPanel({
           <CheckCircle2 className="w-5 h-5 text-emerald-700" />
         </div>
         <h2 className="text-base font-bold text-slate-900">
-          충돌 없음 · 전체 일정 검증 완료
+          {isEn
+            ? "No Conflicts · Full Itinerary Verified"
+            : "충돌 없음 · 전체 일정 검증 완료"}
         </h2>
         <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-          모든 경유지가 Visit Seoul 운영시간, KASI 공휴일, ODsay 이동 시간 기준을 충족합니다. 별도의 일정 수정이 필요하지 않습니다.
+          {isEn
+            ? "All stops meet Visit Seoul operating hours, KASI holiday rules, and ODsay transit guidelines. No itinerary changes are required."
+            : "모든 경유지가 Visit Seoul 운영시간, KASI 공휴일, ODsay 이동 시간 기준을 충족합니다. 별도의 일정 수정이 필요하지 않습니다."}
         </p>
       </div>
     );
@@ -224,22 +246,36 @@ function ConflictResolutionPanel({
           <div>
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>AI · MCP 충돌 해결 엔진</span>
+              <span>
+                {isEn
+                  ? "AI · MCP Conflict Resolution Engine"
+                  : "AI · MCP 충돌 해결 엔진"}
+              </span>
               <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1D4ED8]">
-                추천안 {proposals.length}개
+                {isEn ? `${proposals.length} Options` : `추천안 ${proposals.length}개`}
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-1 tracking-tight">
-              충돌 해결 및 대안 일정 제안
+              {isEn
+                ? "Conflict Resolution & Alternatives"
+                : "충돌 해결 및 대안 일정 제안"}
             </h2>
           </div>
 
           {appliedProposalId ? (
-            <StatusBadge status="OPEN" label="수정안 반영됨" size="md" />
+            <StatusBadge
+              status="OPEN"
+              label={isEn ? "Applied" : "수정안 반영됨"}
+              size="md"
+            />
           ) : (
             <StatusBadge
               status="CAUTION"
-              label={`충돌 ${conflictCount}건 감지`}
+              label={
+                isEn
+                  ? `${conflictCount} Conflict${conflictCount > 1 ? "s" : ""}`
+                  : `충돌 ${conflictCount}건 감지`
+              }
               size="md"
             />
           )}
@@ -247,7 +283,11 @@ function ConflictResolutionPanel({
 
         <p className="text-xs text-slate-600 mt-2 leading-relaxed">
           {appliedProposalId
-            ? "선택한 대안 일정이 현재 코스에 반영되어 모든 휴무일·브레이크타임 충돌이 해소되었습니다. 다른 추천안으로 전환하거나 원본 일정으로 되돌릴 수 있습니다."
+            ? isEn
+              ? "The selected alternative has been applied to your itinerary. You can switch to another option or revert to your original plan anytime."
+              : "선택한 대안 일정이 현재 코스에 반영되어 모든 휴무일·브레이크타임 충돌이 해소되었습니다. 다른 추천안으로 전환하거나 원본 일정으로 되돌릴 수 있습니다."
+            : isEn
+            ? `Detected ${closedCount} closure conflict(s) and ${cautionCount} timing/break-time caution(s). Select an AI + MCP cross-verified alternative below.`
             : `휴무일 충돌 ${closedCount}건, 브레이크타임·시간 주의 ${cautionCount}건을 MCP 공공데이터 기준으로 자동 교정했습니다. 원하시는 대안을 선택해 반영하세요.`}
         </p>
       </div>
@@ -256,7 +296,7 @@ function ConflictResolutionPanel({
       <div
         className="space-y-3.5"
         role="radiogroup"
-        aria-label="대안 일정 선택"
+        aria-label={isEn ? "Select alternative itinerary" : "대안 일정 선택"}
       >
         {proposals.map((proposal) => {
           const isSelected = selectedProposal?.id === proposal.id;
@@ -305,21 +345,22 @@ function ConflictResolutionPanel({
                       </span>
                       {proposal.generatedBy === "ai_mcp" ? (
                         <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-semibold text-indigo-700">
-                          AI + MCP 교차 검증{proposal.model ? ` · ${proposal.model}` : ""}
+                          {isEn ? "AI + MCP Verified" : "AI + MCP 교차 검증"}
+                          {proposal.model ? ` · ${proposal.model}` : ""}
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-600">
-                          MCP 자동 교정
+                          {isEn ? "MCP Auto-Fix" : "MCP 자동 교정"}
                         </span>
                       )}
                       {isSelected && (
                         <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1D4ED8]">
-                          선택됨
+                          {isEn ? "Selected" : "선택됨"}
                         </span>
                       )}
                       {isApplied && (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
-                          현재 반영 중
+                          {isEn ? "Applied" : "현재 반영 중"}
                         </span>
                       )}
                     </div>
@@ -339,18 +380,31 @@ function ConflictResolutionPanel({
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">
                   <CheckCircle2 className="w-3 h-3" />
                   {proposal.stops.every((s) => s.status === "OPEN")
-                    ? `충돌 ${Math.max(1, proposal.conflictsResolved)}건 전체 해소`
+                    ? isEn
+                      ? `All ${Math.max(1, proposal.conflictsResolved)} Conflicts Resolved`
+                      : `충돌 ${Math.max(1, proposal.conflictsResolved)}건 전체 해소`
                     : proposal.conflictsResolved > 0
-                    ? `충돌 ${proposal.conflictsResolved}건 개선`
+                    ? isEn
+                      ? `${proposal.conflictsResolved} Conflict(s) Improved`
+                      : `충돌 ${proposal.conflictsResolved}건 개선`
+                    : isEn
+                    ? "MCP Re-Verified"
                     : "MCP 재검증 완료"}
                 </span>
                 {proposal.totalTransitMinutes > 0 && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8FAFC] border border-slate-200 text-slate-700 font-medium">
                     <Route className="w-3 h-3 text-[#1D4ED8]" />
-                    총 이동 {proposal.totalTransitMinutes}분
-                    {proposal.transitDeltaMinutes < 0
-                      ? ` (${Math.abs(proposal.transitDeltaMinutes)}분 단축)`
-                      : ""}
+                    {isEn
+                      ? `Total Transit ${proposal.totalTransitMinutes} min${
+                          proposal.transitDeltaMinutes < 0
+                            ? ` (-${Math.abs(proposal.transitDeltaMinutes)} min)`
+                            : ""
+                        }`
+                      : `총 이동 ${proposal.totalTransitMinutes}분${
+                          proposal.transitDeltaMinutes < 0
+                            ? ` (${Math.abs(proposal.transitDeltaMinutes)}분 단축)`
+                            : ""
+                        }`}
                   </span>
                 )}
               </div>
@@ -358,7 +412,7 @@ function ConflictResolutionPanel({
               {/* Change Diff Preview */}
               <div className="mt-3.5 ml-8 rounded-xl bg-[#F8FAFC] border border-slate-200/80 p-3 space-y-2.5">
                 <p className="text-[11px] font-semibold text-slate-500">
-                  주요 변경 사항
+                  {isEn ? "Key Changes" : "주요 변경 사항"}
                 </p>
                 {proposal.changes.map((chg) => (
                   <div key={`${proposal.id}-${chg.stopOrder}`} className="text-xs">
@@ -397,7 +451,7 @@ function ConflictResolutionPanel({
             className="py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 transition-colors inline-flex items-center justify-center gap-1.5"
           >
             <RotateCcw className="w-4 h-4" />
-            <span>기존 일정 유지</span>
+            <span>{isEn ? "Keep Original" : "기존 일정 유지"}</span>
           </button>
         ) : (
           <button
@@ -405,7 +459,7 @@ function ConflictResolutionPanel({
             onClick={onKeepOriginal}
             className="py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 transition-colors"
           >
-            기존 일정 유지
+            {isEn ? "Keep Original" : "기존 일정 유지"}
           </button>
         )}
 
@@ -416,7 +470,11 @@ function ConflictResolutionPanel({
           className="py-3 px-4 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-xs sm:text-sm font-semibold text-white transition-colors disabled:opacity-50"
         >
           {selectedProposal
-            ? `${selectedProposal.code} 일정으로 반영하기`
+            ? isEn
+              ? `Apply ${selectedProposal.code}`
+              : `${selectedProposal.code} 일정으로 반영하기`
+            : isEn
+            ? "Apply Alternative"
             : "대안 일정 반영하기"}
         </button>
       </div>
@@ -536,6 +594,8 @@ function ItineraryContent() {
     );
   }
 
+  const isEn = activeItinerary.lang === "en";
+
   const displayedTimelineStops =
     showOriginalOnLeft && activeItinerary.originalStopsSnapshot
       ? activeItinerary.originalStopsSnapshot
@@ -617,11 +677,21 @@ function ItineraryContent() {
               {activeItinerary.conflictCount > 0 ? (
                 <StatusBadge
                   status="CAUTION"
-                  label={`충돌 ${activeItinerary.conflictCount}건`}
+                  label={
+                    isEn
+                      ? `${activeItinerary.conflictCount} Conflict${
+                          activeItinerary.conflictCount > 1 ? "s" : ""
+                        }`
+                      : `충돌 ${activeItinerary.conflictCount}건`
+                  }
                   size="sm"
                 />
               ) : (
-                <StatusBadge status="OPEN" label="검증 완료" size="sm" />
+                <StatusBadge
+                  status="OPEN"
+                  label={isEn ? "Verified" : "검증 완료"}
+                  size="sm"
+                />
               )}
             </div>
 
@@ -633,15 +703,22 @@ function ItineraryContent() {
               <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
                 {activeItinerary.pipelineMeta.fileName && (
                   <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-medium">
-                    파일: {activeItinerary.pipelineMeta.fileName}
+                    {isEn ? "File:" : "파일:"}{" "}
+                    {activeItinerary.pipelineMeta.fileName}
                   </span>
                 )}
                 <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-[#1D4ED8] font-medium">
-                  AI 파싱 {activeItinerary.pipelineMeta.parsedStopCount}개 경유지
+                  {isEn
+                    ? `AI Parsed ${activeItinerary.pipelineMeta.parsedStopCount} Stops`
+                    : `AI 파싱 ${activeItinerary.pipelineMeta.parsedStopCount}개 경유지`}
                 </span>
                 <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-medium">
                   {activeItinerary.pipelineMeta.mcpMode === "live_mcp"
-                    ? "원격 MCP 실시간 검증"
+                    ? isEn
+                      ? "Live MCP Verified"
+                      : "원격 MCP 실시간 검증"
+                    : isEn
+                    ? "MCP Deterministic Fallback"
                     : "MCP 결정론적 폴백 검증"}
                 </span>
               </div>
@@ -691,7 +768,9 @@ function ItineraryContent() {
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>
-                {appliedProposal.badgeLabel} 일정이 반영되어 모든 충돌이 해소되었습니다.
+                {isEn
+                  ? `${appliedProposal.badgeLabel} has been applied.`
+                  : `${appliedProposal.badgeLabel} 일정이 반영되어 모든 충돌이 해소되었습니다.`}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -700,7 +779,13 @@ function ItineraryContent() {
                 onClick={() => setShowOriginalOnLeft((v) => !v)}
                 className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline underline-offset-2"
               >
-                {showOriginalOnLeft ? "반영된 일정 보기" : "원본 충돌 일정 비교"}
+                {showOriginalOnLeft
+                  ? isEn
+                    ? "View Applied Plan"
+                    : "반영된 일정 보기"
+                  : isEn
+                  ? "Compare Original"
+                  : "원본 충돌 일정 비교"}
               </button>
               <span className="text-slate-300">|</span>
               <button
@@ -708,7 +793,7 @@ function ItineraryContent() {
                 onClick={() => revertToOriginal(activeItinerary.id)}
                 className="text-xs font-semibold text-[#1D4ED8] hover:underline"
               >
-                원본으로 되돌리기
+                {isEn ? "Revert to Original" : "원본으로 되돌리기"}
               </button>
             </div>
           </div>
@@ -731,20 +816,32 @@ function ItineraryContent() {
                 className="text-sm sm:text-base font-bold text-slate-900"
               >
                 {showOriginalOnLeft
-                  ? "원본 일정 타임라인 검증 결과 (비교)"
+                  ? isEn
+                    ? "Original Timeline (Comparison)"
+                    : "원본 일정 타임라인 검증 결과 (비교)"
                   : appliedProposal
-                  ? "수정 반영된 일정 타임라인"
+                  ? isEn
+                    ? "Updated Verified Timeline"
+                    : "수정 반영된 일정 타임라인"
+                  : isEn
+                  ? "Verified Itinerary Timeline"
                   : "일정 타임라인 검증 결과"}
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                경유지 {displayedTimelineStops.length}곳 · Visit Seoul / KASI / ODsay 검증
+                {isEn
+                  ? `${displayedTimelineStops.length} Stops · Visit Seoul / KASI / ODsay Verified`
+                  : `경유지 ${displayedTimelineStops.length}곳 · Visit Seoul / KASI / ODsay 검증`}
               </p>
             </div>
 
             {activeItinerary.conflictCount > 0 && !showOriginalOnLeft && (
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                조치 필요 {activeItinerary.conflictCount}건
+                {isEn
+                  ? `${activeItinerary.conflictCount} Issue${
+                      activeItinerary.conflictCount > 1 ? "s" : ""
+                    } to Resolve`
+                  : `조치 필요 ${activeItinerary.conflictCount}건`}
               </span>
             )}
           </div>
@@ -752,6 +849,7 @@ function ItineraryContent() {
           <TimelineCardList
             stops={displayedTimelineStops}
             isAppliedView={Boolean(appliedProposal) && !showOriginalOnLeft}
+            isEn={isEn}
           />
 
           {/* Mobile Primary CTA to Switch to Conflict Resolution View */}
@@ -764,7 +862,11 @@ function ItineraryContent() {
               >
                 <span>
                   {appliedProposal
-                    ? "다른 대안 일정 제안 비교하기"
+                    ? isEn
+                      ? "Compare Other Alternatives"
+                      : "다른 대안 일정 제안 비교하기"
+                    : isEn
+                    ? "View Conflict Fixes & Alternatives"
                     : "충돌 일정 자동 수정 및 대안 추천 보기"}
                 </span>
                 <ArrowRight className="w-4 h-4" />
@@ -792,6 +894,7 @@ function ItineraryContent() {
             onApplySelected={handleApplyProposal}
             onRevertOriginal={() => revertToOriginal(activeItinerary.id)}
             isMobileMode={mobileView === "resolve"}
+            isEn={isEn}
           />
         </section>
       </div>

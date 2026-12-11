@@ -2,6 +2,10 @@ export type VerificationStatus = "OPEN" | "CAUTION" | "CLOSED";
 
 export type IntentType = "place_query" | "itinerary_verify";
 
+export type McpLang = "ko" | "en";
+
+export type DetectedLang = "ko" | "en" | "ja" | "zh";
+
 export type McpSource = "Visit Seoul" | "KASI 공휴일" | "ODsay 경로";
 
 export interface AlternativePlace {
@@ -16,7 +20,7 @@ export interface AlternativePlace {
 }
 
 export interface TransitSegment {
-  mode: "도보" | "지하철" | "버스";
+  mode: "도보" | "지하철" | "버스" | "Walk" | "Subway" | "Bus";
   durationMinutes: number;
   distanceLabel: string;
   routeSummary: string;
@@ -45,6 +49,7 @@ export interface PlaceVerificationResult {
   verificationNotes: string[];
   sources: McpSource[];
   alternatives: AlternativePlace[];
+  lang?: McpLang;
 }
 
 export interface AiGroundedAnswer {
@@ -59,6 +64,8 @@ export interface PlaceQueryResponse {
   query: string;
   targetDate: string;
   targetTime?: string;
+  lang?: McpLang;
+  detectedLang?: DetectedLang;
   results: PlaceVerificationResult[];
   aiAnswer?: AiGroundedAnswer;
   mcpMeta: {
@@ -95,6 +102,7 @@ export interface ItineraryStop {
   transitFromPrev?: TransitSegment;
   sources: McpSource[];
   alternatives: AlternativePlace[];
+  lang?: McpLang;
 }
 
 export interface ProposalChangeItem {
@@ -125,7 +133,9 @@ export interface ItineraryPlan {
   id: string;
   title: string;
   date: string; // YYYY-MM-DD
-  dayOfWeekLabel: string; // "월"
+  dayOfWeekLabel: string; // "월" | "Mon"
+  lang?: McpLang;
+  detectedLang?: DetectedLang;
   region: string;
   sourceLabel?: string; // e.g. "기본 코스" | "일정표 업로드" | "자연어 입력"
   verifiedAt: string;
@@ -180,6 +190,8 @@ export interface QueryConversationItem {
   query: string;
   targetDate: string;
   targetTime?: string;
+  lang?: McpLang;
+  detectedLang?: DetectedLang;
   results: PlaceVerificationResult[];
   aiAnswer?: AiGroundedAnswer;
 }

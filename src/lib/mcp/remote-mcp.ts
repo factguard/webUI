@@ -1,8 +1,8 @@
 import type {
   AlternativePlace,
-  ItineraryPlan,
   ItineraryProposal,
   ItineraryStop,
+  McpLang,
   McpSource,
   ParsedStopInput,
   PlaceVerificationResult,
@@ -127,6 +127,7 @@ interface McpIsOpenPayload {
   place?: {
     query?: string;
     name_ko?: string;
+    name_en?: string;
     cid?: string;
   };
   source?: McpSourceInfo;
@@ -317,94 +318,140 @@ function parseToolContentJson<T>(
   return null;
 }
 
-function formatSourceCitation(source?: McpSourceInfo): string | undefined {
+function formatSourceCitation(
+  source?: McpSourceInfo,
+  lang: McpLang = "ko"
+): string | undefined {
   if (!source) return undefined;
   const parts: string[] = [];
   if (source.label) parts.push(source.label);
   if (source.cid) parts.push(`content ${source.cid}`);
-  if (source.as_of) parts.push(`기준 ${source.as_of}`);
-  return parts.length > 0 ? `출처: ${parts.join(" · ")}` : undefined;
+  if (source.as_of) {
+    parts.push(lang === "en" ? `as of ${source.as_of}` : `기준 ${source.as_of}`);
+  }
+  return parts.length > 0
+    ? `${lang === "en" ? "Source" : "출처"}: ${parts.join(" · ")}`
+    : undefined;
 }
 
 function mapSegmentStatus(
   seg: McpSegment,
-  dayOfWeekLabel: string
+  dayOfWeekLabel: string,
+  lang: McpLang = "ko"
 ): { status: VerificationStatus; statusLabel: string } {
+  const isEn = lang === "en";
   const verdict = seg.time?.verdict;
   const reason = seg.time?.reason ?? "";
 
   if (verdict === "ok") {
-    return { status: "OPEN", statusLabel: "정상 운영" };
+    return { status: "OPEN", statusLabel: isEn ? "Open" : "정상 운영" };
   }
   if (verdict === "conflict") {
     if (reason === "closed_weekday") {
-      return { status: "CLOSED", statusLabel: `${dayOfWeekLabel}요일 휴무` };
+      return {
+        status: "CLOSED",
+        statusLabel: isEn
+          ? `Closed (${dayOfWeekLabel})`
+          : `${dayOfWeekLabel}요일 휴무`,
+      };
     }
     if (reason.includes("closed") || reason.includes("holiday")) {
-      return { status: "CLOSED", statusLabel: "휴무일 충돌" };
+      return {
+        status: "CLOSED",
+        statusLabel: isEn ? "Closed Conflict" : "휴무일 충돌",
+      };
     }
-    return { status: "CLOSED", statusLabel: "일정 충돌" };
+    return {
+      status: "CLOSED",
+      statusLabel: isEn ? "Schedule Conflict" : "일정 충돌",
+    };
   }
   if (verdict === "tight") {
-    return { status: "CAUTION", statusLabel: "동선·시간 주의" };
+    return {
+      status: "CAUTION",
+      statusLabel: isEn ? "Tight Schedule" : "동선·시간 주의",
+    };
   }
-  // verdict === "unknown"
   if (reason === "no_hours") {
-    return { status: "CAUTION", statusLabel: "운영시간 확인 필요" };
+    return {
+      status: "CAUTION",
+      statusLabel: isEn ? "Hours Unverified" : "운영시간 확인 필요",
+    };
   }
-  return { status: "CAUTION", statusLabel: "공식 정보 미확인" };
+  return {
+    status: "CAUTION",
+    statusLabel: isEn ? "Unverified" : "공식 정보 미확인",
+  };
 }
 
 function mapTravelToTransit(
   travel?: McpTravelFromPrev,
   prevName?: string,
-  currName?: string
+  currName?: string,
+  lang: McpLang = "ko"
 ): TransitSegment | undefined {
   if (!travel || typeof travel.min !== "number") return undefined;
-  const mode: TransitSegment["mode"] =
-    travel.mode === "walk"
-      ? "도보"
+  const isEn = lang === "en";
+  const mode: TransitSegment["mode"] = isEn
+    ? travel.mode === "walk"
+      ? "Walk"
       : travel.mode === "bus"
-      ? "버스"
-      : "지하철";
+      ? "Bus"
+      : "Subway"
+    : travel.mode === "walk"
+    ? "도보"
+    : travel.mode === "bus"
+    ? "버스"
+    : "지하철";
   return {
     mode,
     durationMinutes: travel.min,
-    distanceLabel: travel.src === "estimate" ? "추정 이동" : travel.src ?? "경로",
-    routeSummary:
-      prevName && currName
-        ? `${prevName} -> ${currName} ${mode} 약 ${travel.min}분`
-        : `${mode} 약 ${travel.min}분`,
+    distanceLabel: isEn
+      ? travel.src === "estimate"
+        ? "Est. transit"
+        : travel.src ?? "Route"
+      : travel.src === "estimate"
+      ? "추정 이동"
+      : travel.src ?? "경로",
+    routeSummary: isEn
+      ? prevName && currName
+        ? `${prevName} -> ${currName} ${mode} approx. ${travel.min} min`
+        : `${mode} approx. ${travel.min} min`
+      : prevName && currName
+      ? `${prevName} -> ${currName} ${mode} 약 ${travel.min}분`
+      : `${mode} 약 ${travel.min}분`,
     source: "ODsay 경로",
   };
 }
 
 function formatResolvedPlaceTitle(
-  officialNameKo?: string,
+  officialName?: string,
   originalQuery?: string,
   fallbackLabel?: string
 ): string {
-  const ko = officialNameKo?.trim();
+  const official = officialName?.trim();
   const orig = originalQuery?.trim();
-  if (ko && orig) {
-    const normKo = ko.replace(/\s+/g, "").toLowerCase();
+  if (official && orig) {
+    const normOff = official.replace(/\s+/g, "").toLowerCase();
     const normOrig = orig.replace(/\s+/g, "").toLowerCase();
-    if (normKo === normOrig) return ko;
-    return `${ko} (${orig})`;
+    if (normOff === normOrig) return official;
+    return `${official} (${orig})`;
   }
-  return ko || orig || fallbackLabel || "방문지";
+  return official || orig || fallbackLabel || "Stop";
 }
 
 function mapMcpSegmentsToStops(
   segments: McpSegment[],
   parsedStops: ParsedStopInput[] | undefined,
   fallbackDate: string,
-  idPrefix: string
+  idPrefix: string,
+  lang: McpLang = "ko"
 ): ItineraryStop[] {
+  const isEn = lang === "en";
   return segments.map((seg, idx) => {
     const segDate = seg.date || fallbackDate;
-    const { dayOfWeekLabel } = parseDateInfo(segDate);
-    const { status, statusLabel } = mapSegmentStatus(seg, dayOfWeekLabel);
+    const { dayOfWeekLabel } = parseDateInfo(segDate, lang);
+    const { status, statusLabel } = mapSegmentStatus(seg, dayOfWeekLabel, lang);
     const matchedInput = parsedStops?.[idx];
 
     const startTime =
@@ -416,18 +463,23 @@ function mapMcpSegmentsToStops(
     const endTime = matchedInput?.endTime || addMinutes(startTime, stayMin);
 
     const rawOriginalPlace = seg.place?.query || matchedInput?.placeName;
+    const preferredOfficial = isEn
+      ? seg.place?.name_en || seg.place?.name_ko
+      : seg.place?.name_ko || seg.place?.name_en;
     const placeName = formatResolvedPlaceTitle(
-      seg.place?.name_ko,
+      preferredOfficial,
       rawOriginalPlace,
-      `경유지 ${idx + 1}`
+      isEn ? `Stop ${idx + 1}` : `경유지 ${idx + 1}`
     );
 
     const prevSeg = idx > 0 ? segments[idx - 1] : undefined;
     const prevName = prevSeg
-      ? prevSeg.place?.name_ko || prevSeg.place?.query
+      ? isEn
+        ? prevSeg.place?.name_en || prevSeg.place?.name_ko || prevSeg.place?.query
+        : prevSeg.place?.name_ko || prevSeg.place?.name_en || prevSeg.place?.query
       : undefined;
 
-    const citation = formatSourceCitation(seg.fact?.source);
+    const citation = formatSourceCitation(seg.fact?.source, lang);
     const sources: McpSource[] = ["Visit Seoul"];
     if (seg.time?.reason === "closed_weekday" || seg.fact?.source?.as_of) {
       sources.push("KASI 공휴일");
@@ -437,10 +489,16 @@ function mapMcpSegmentsToStops(
     }
 
     const officialText = seg.fact?.official;
-    const closedMatch = officialText?.match(/정기\s*휴무[^·|]+|휴무:[^·|]+/);
+    const closedMatch = officialText?.match(
+      /정기\s*휴무[^·|]+|휴무:[^·|]+|closed[^·|]+/i
+    );
 
     const detailParts: string[] = [];
-    if (matchedInput?.memo) detailParts.push(`파싱 메모: ${matchedInput.memo}`);
+    if (matchedInput?.memo) {
+      detailParts.push(
+        isEn ? `Memo: ${matchedInput.memo}` : `파싱 메모: ${matchedInput.memo}`
+      );
+    }
     if (citation) detailParts.push(citation);
 
     return {
@@ -450,22 +508,37 @@ function mapMcpSegmentsToStops(
       endTime,
       placeName,
       memo: matchedInput?.memo,
-      category: seg.place?.cid ? `Visit Seoul (${seg.place.cid})` : "서울 방문지",
-      district: "서울특별시",
+      category: seg.place?.cid
+        ? `Visit Seoul (${seg.place.cid})`
+        : isEn
+        ? "Seoul Venue"
+        : "서울 방문지",
+      district: isEn ? "Seoul" : "서울특별시",
       status,
       statusLabel,
-      operatingHours: officialText || "공식 운영시간 미확인",
-      closedDays: closedMatch ? closedMatch[0].trim() : "공식 휴무 정보 참조",
+      operatingHours:
+        officialText ||
+        (isEn ? "Official hours unverified" : "공식 운영시간 미확인"),
+      closedDays: closedMatch
+        ? closedMatch[0].trim()
+        : isEn
+        ? "See official closure info"
+        : "공식 휴무 정보 참조",
       reason:
         seg.message ||
         (status === "OPEN"
-          ? "서울관광재단 공식 데이터 기준 정상 운영이 확인되었습니다."
+          ? isEn
+            ? "Confirmed open based on official Visit Seoul data."
+            : "서울관광재단 공식 데이터 기준 정상 운영이 확인되었습니다."
+          : isEn
+          ? "Please check official operating hours before visiting."
           : "공식 데이터 기준 운영 여부를 확인해 주세요."),
       detailNote: detailParts.join(" · ") || undefined,
       transitFromPrev: mapTravelToTransit(
         seg.travel_from_prev,
         prevName,
-        placeName
+        placeName,
+        lang
       ),
       sources,
       alternatives: [],
@@ -478,8 +551,10 @@ function mapSuggestFixCandidateToProposal(
   index: number,
   originalStops: ItineraryStop[],
   parsedStops: ParsedStopInput[] | undefined,
-  fallbackDate: string
+  fallbackDate: string,
+  lang: McpLang = "ko"
 ): ItineraryProposal {
+  const isEn = lang === "en";
   const candidateDate = candidate.date || fallbackDate;
   const recheckSegments = candidate.recheck?.segments ?? [];
   const recheckedStops: ItineraryStop[] =
@@ -488,25 +563,45 @@ function mapSuggestFixCandidateToProposal(
           recheckSegments,
           parsedStops,
           candidateDate,
-          `mcp-prop-${index + 1}`
+          `mcp-prop-${index + 1}`,
+          lang
         ).map((stop) => ({
           ...stop,
-          statusLabel: stop.status === "OPEN" ? "검증 완료" : stop.statusLabel,
+          statusLabel:
+            stop.status === "OPEN"
+              ? isEn
+                ? "Verified"
+                : "검증 완료"
+              : stop.statusLabel,
         }))
       : originalStops;
 
   const isMoveDay = /move|shift|date|day/i.test(candidate.strategy ?? "");
   const isReplace = /replace|swap|alt/i.test(candidate.strategy ?? "");
 
-  const strategyTag = isReplace
+  const strategyTag = isEn
+    ? isReplace
+      ? "Alternative Venue"
+      : isMoveDay
+      ? "Date Shift"
+      : "MCP Alternative"
+    : isReplace
     ? "동선 최적화 · 대체 장소"
     : isMoveDay
     ? "방문 날짜 조정"
     : "MCP 대안 일정";
 
-  const badgeLabel = `추천 ${index + 1} · ${
-    isReplace ? "유사 명소 대체" : isMoveDay ? "날짜 이동 대안" : "동선 최적화"
-  }`;
+  const badgeLabel = isEn
+    ? `Option ${index + 1} · ${
+        isReplace
+          ? "Alternative Venue"
+          : isMoveDay
+          ? "Shift Visit Date"
+          : "Route Optimized"
+      }`
+    : `추천 ${index + 1} · ${
+        isReplace ? "유사 명소 대체" : isMoveDay ? "날짜 이동 대안" : "동선 최적화"
+      }`;
 
   const changes: ItineraryProposal["changes"] = [];
   for (let i = 0; i < Math.max(originalStops.length, recheckedStops.length); i++) {
@@ -525,9 +620,13 @@ function mapSuggestFixCandidateToProposal(
         updatedLabel: isMoveDay
           ? `${candidateDate.replace(/-/g, ".")} ${next.startTime} ${next.placeName}`
           : `${next.startTime} ${next.placeName} (${next.statusLabel})`,
-        changeReason: candidate.why || "원격 MCP 재검증 통과 대안 적용",
+        changeReason:
+          candidate.why ||
+          (isEn
+            ? "Re-verified via remote MCP server"
+            : "원격 MCP 재검증 통과 대안 적용"),
       });
-      if (isMoveDay) break; // summarize day shift once cleanly
+      if (isMoveDay) break;
     }
   }
 
@@ -544,18 +643,25 @@ function mapSuggestFixCandidateToProposal(
 
   return {
     id: `mcp-proposal-${index + 1}-${candidate.strategy ?? "alt"}`,
-    code: `추천 ${index + 1}`,
+    code: isEn ? `Option ${index + 1}` : `추천 ${index + 1}`,
     badgeLabel,
-    title:
-      isReplace
-        ? "충돌 장소 대체 및 MCP 재검증 완료 코스"
+    title: isEn
+      ? isReplace
+        ? "Conflict Replaced & MCP Re-Verified Course"
         : isMoveDay
-        ? `${candidateDate.replace(/-/g, ".")} 날짜 이동 재검증 코스`
-        : "MCP 충돌 해소 대안 코스",
+        ? `Rescheduled to ${candidateDate.replace(/-/g, ".")} (Verified)`
+        : "MCP Conflict-Free Alternative"
+      : isReplace
+      ? "충돌 장소 대체 및 MCP 재검증 완료 코스"
+      : isMoveDay
+      ? `${candidateDate.replace(/-/g, ".")} 날짜 이동 재검증 코스`
+      : "MCP 충돌 해소 대안 코스",
     strategyTag,
     summary:
       candidate.why ||
-      "원격 서울 팩트가드 MCP 서버가 충돌 구간을 교정하고 재검증을 완료한 대안 일정입니다.",
+      (isEn
+        ? "Conflict-resolved itinerary re-verified against official Seoul Tourism MCP data."
+        : "원격 서울 팩트가드 MCP 서버가 충돌 구간을 교정하고 재검증을 완료한 대안 일정입니다."),
     totalTransitMinutes: newTransit,
     transitDeltaMinutes: newTransit - origTransit,
     conflictsResolved: Math.max(1, origClosed - newClosed),
@@ -634,6 +740,7 @@ export async function callRemoteMcpItineraryVerify(params: {
   title?: string;
   stops: ParsedStopInput[];
   rawText?: string;
+  lang?: McpLang;
 }): Promise<
   | {
       ok: true;
@@ -651,6 +758,7 @@ export async function callRemoteMcpItineraryVerify(params: {
     }
 > {
   const endpoint = getRemoteMcpServerUrl();
+  const lang: McpLang = params.lang ?? "ko";
 
   const mcpStops: McpStopArg[] = params.stops.map((s) => ({
     place: s.placeName,
@@ -668,7 +776,7 @@ export async function callRemoteMcpItineraryVerify(params: {
       arguments: {
         stops: mcpStops,
         date: params.date,
-        lang: "ko",
+        lang,
       },
     },
   });
@@ -698,7 +806,8 @@ export async function callRemoteMcpItineraryVerify(params: {
     payload.segments,
     params.stops,
     resolvedDate,
-    "mcp-orig"
+    "mcp-orig",
+    lang
   );
 
   // If any stop is conflict (or fix_hint === true), invoke real MCP `suggest_fix`
@@ -722,7 +831,7 @@ export async function callRemoteMcpItineraryVerify(params: {
             stops: mcpStops,
             date: resolvedDate,
             segment_idx: primaryIdx,
-            lang: "ko",
+            lang,
           },
         },
       },
@@ -741,7 +850,8 @@ export async function callRemoteMcpItineraryVerify(params: {
               idx,
               mappedStops,
               params.stops,
-              resolvedDate
+              resolvedDate,
+              lang
             )
           );
         });
@@ -767,8 +877,11 @@ export async function verifyStopsViaRemoteMcpOnly(params: {
   date: string;
   stops: ParsedStopInput[];
   idPrefix: string;
+  lang?: McpLang;
 }): Promise<{ ok: true; stops: ItineraryStop[] } | { ok: false }> {
   const endpoint = getRemoteMcpServerUrl();
+  const lang: McpLang = params.lang ?? "ko";
+  const isEn = lang === "en";
   const mcpStops: McpStopArg[] = params.stops.map((s) => ({
     place: s.placeName,
     start: s.startTime,
@@ -787,7 +900,7 @@ export async function verifyStopsViaRemoteMcpOnly(params: {
         arguments: {
           stops: mcpStops,
           date: params.date,
-          lang: "ko",
+          lang,
         },
       },
     },
@@ -808,10 +921,12 @@ export async function verifyStopsViaRemoteMcpOnly(params: {
     payload.segments,
     params.stops,
     resolvedDate,
-    params.idPrefix
+    params.idPrefix,
+    lang
   ).map((stop) => ({
     ...stop,
-    statusLabel: stop.status === "OPEN" ? "검증 완료" : stop.statusLabel,
+    statusLabel:
+      stop.status === "OPEN" ? (isEn ? "Verified" : "검증 완료") : stop.statusLabel,
   }));
 
   return { ok: true, stops };
@@ -821,6 +936,7 @@ export async function callRemoteMcpIsOpen(params: {
   places: string[];
   targetDate: string;
   targetTime?: string;
+  lang?: McpLang;
 }): Promise<
   | {
       ok: true;
@@ -835,7 +951,12 @@ export async function callRemoteMcpIsOpen(params: {
 > {
   const endpoint =
     process.env.MCP_VISIT_SEOUL_URL?.trim() || getRemoteMcpServerUrl();
-  const { date, dayOfWeekLabel, holidayName } = parseDateInfo(params.targetDate);
+  const lang: McpLang = params.lang ?? "ko";
+  const isEn = lang === "en";
+  const { date, dayOfWeekLabel, holidayName } = parseDateInfo(
+    params.targetDate,
+    lang
+  );
 
   const results: PlaceVerificationResult[] = [];
 
@@ -844,7 +965,7 @@ export async function callRemoteMcpIsOpen(params: {
     const args: Record<string, unknown> = {
       place: placeName,
       date,
-      lang: "ko",
+      lang,
     };
     if (params.targetTime) {
       args.time = params.targetTime;
@@ -878,7 +999,7 @@ export async function callRemoteMcpIsOpen(params: {
     }
 
     let status: VerificationStatus = "CAUTION";
-    let statusLabel = "공식 정보 미확인";
+    let statusLabel = isEn ? "Unverified" : "공식 정보 미확인";
 
     const hasHoursToday = Boolean(
       payload.hours_today?.open && payload.hours_today?.close
@@ -889,16 +1010,20 @@ export async function callRemoteMcpIsOpen(params: {
       (payload.reason === "no_start_time" && hasHoursToday)
     ) {
       status = "OPEN";
-      statusLabel = "정상 운영";
+      statusLabel = isEn ? "Open" : "정상 운영";
     } else if (payload.open === false) {
       status = "CLOSED";
       statusLabel =
         payload.reason === "closed_weekday"
-          ? `${dayOfWeekLabel}요일 휴무`
+          ? isEn
+            ? `Closed (${dayOfWeekLabel})`
+            : `${dayOfWeekLabel}요일 휴무`
+          : isEn
+          ? "Closed Conflict"
           : "휴무일 충돌";
     } else if (payload.reason === "tight" || payload.verdict === "tight") {
       status = "CAUTION";
-      statusLabel = "동선·시간 주의";
+      statusLabel = isEn ? "Hours Caution" : "동선·시간 주의";
     }
 
     // Fetch live MCP alternative suggestion if closed
@@ -921,7 +1046,7 @@ export async function callRemoteMcpIsOpen(params: {
             ],
             date,
             segment_idx: 0,
-            lang: "ko",
+            lang,
           },
         },
       });
@@ -937,18 +1062,31 @@ export async function callRemoteMcpIsOpen(params: {
           if (altStop && altStop.place !== placeName) {
             alternatives.push({
               id: `mcp-alt-${i}-${c}`,
-              name: altSeg?.place?.name_ko || altStop.place,
+              name: isEn
+                ? altSeg?.place?.name_en || altSeg?.place?.name_ko || altStop.place
+                : altSeg?.place?.name_ko || altSeg?.place?.name_en || altStop.place,
               category: altSeg?.place?.cid
                 ? `Visit Seoul (${altSeg.place.cid})`
+                : isEn
+                ? "MCP Alternative"
                 : "MCP 대체 추천",
               operatingHours:
-                altSeg?.fact?.official || "공식 운영시간 확인됨",
-              closedDays: "요청일 정상 운영",
+                altSeg?.fact?.official ||
+                (isEn ? "Official hours confirmed" : "공식 운영시간 확인됨"),
+              closedDays: isEn ? "Open on requested date" : "요청일 정상 운영",
               distanceNote:
                 typeof altSeg?.travel_from_prev?.min === "number"
-                  ? `약 ${altSeg.travel_from_prev.min}분`
+                  ? isEn
+                    ? `Approx. ${altSeg.travel_from_prev.min} min`
+                    : `약 ${altSeg.travel_from_prev.min}분`
+                  : isEn
+                  ? "Nearby alternative"
                   : "인근 대체",
-              reason: cand.why || "원격 MCP 재검증 정상 운영 확인",
+              reason:
+                cand.why ||
+                (isEn
+                  ? "Re-verified open via remote MCP"
+                  : "원격 MCP 재검증 정상 운영 확인"),
               status: "OPEN",
             });
           }
@@ -956,11 +1094,13 @@ export async function callRemoteMcpIsOpen(params: {
       }
     }
 
-    const citation = formatSourceCitation(payload.source);
+    const citation = formatSourceCitation(payload.source, lang);
     const hoursTodayStr = hasHoursToday
       ? `${payload.hours_today!.open} - ${payload.hours_today!.close}${
           payload.hours_today?.last_entry
-            ? ` (입장마감 ${payload.hours_today.last_entry})`
+            ? isEn
+              ? ` (last entry ${payload.hours_today.last_entry})`
+              : ` (입장마감 ${payload.hours_today.last_entry})`
             : ""
         }`
       : undefined;
@@ -968,41 +1108,72 @@ export async function callRemoteMcpIsOpen(params: {
       payload.official ||
       hoursTodayStr ||
       (payload.hours
-        ? `${payload.hours}${payload.last_entry ? ` (입장마감 ${payload.last_entry})` : ""}`
+        ? `${payload.hours}${
+            payload.last_entry
+              ? isEn
+                ? ` (last entry ${payload.last_entry})`
+                : ` (입장마감 ${payload.last_entry})`
+              : ""
+          }`
+        : isEn
+        ? "Based on Visit Seoul official data"
         : "서울관광재단 공식 데이터 기준");
     const lastEntryVal = payload.hours_today?.last_entry || payload.last_entry;
 
     results.push({
       id: `mcp-open-${placeName}-${date}-${i}`,
-      placeName: payload.place?.name_ko || placeName,
+      placeName: isEn
+        ? payload.place?.name_en || payload.place?.name_ko || placeName
+        : payload.place?.name_ko || payload.place?.name_en || placeName,
       category: payload.source?.cid
-        ? `서울관광 공식 등록 (${payload.source.cid})`
+        ? `Visit Seoul (${payload.source.cid})`
+        : isEn
+        ? "Seoul Venue"
         : "서울 방문지",
-      district: "서울특별시",
-      address: payload.source?.url || "서울관광재단 Visit Seoul 공식 정보",
+      district: isEn ? "Seoul" : "서울특별시",
+      address:
+        payload.source?.url ||
+        (isEn
+          ? "Official Visit Seoul Information"
+          : "서울관광재단 Visit Seoul 공식 정보"),
       queryDate: date,
       dayOfWeekLabel,
       queryTime: params.targetTime,
       status,
       statusLabel,
       operatingHours: officialStr,
-      lastOrder: lastEntryVal ? `입장 마감 ${lastEntryVal}` : undefined,
+      lastOrder: lastEntryVal
+        ? isEn
+          ? `Last entry ${lastEntryVal}`
+          : `입장 마감 ${lastEntryVal}`
+        : undefined,
       closedDays:
         status === "CLOSED"
-          ? `${dayOfWeekLabel}요일 휴무 (공식 데이터 확인)`
+          ? isEn
+            ? `Closed on ${dayOfWeekLabel} (Official Data)`
+            : `${dayOfWeekLabel}요일 휴무 (공식 데이터 확인)`
+          : isEn
+          ? "Confirmed open on requested date"
           : "요청일 정상 운영 확인",
       isPublicHoliday: Boolean(holidayName),
       publicHolidayName: holidayName,
       reason:
         payload.reason === "no_start_time" && hoursTodayStr
-          ? `${date} (${dayOfWeekLabel}) 정상 운영이 확인되었습니다. 오늘 운영: ${hoursTodayStr}`
+          ? isEn
+            ? `Confirmed open on ${date} (${dayOfWeekLabel}). Hours: ${hoursTodayStr}`
+            : `${date} (${dayOfWeekLabel}) 정상 운영이 확인되었습니다. 오늘 운영: ${hoursTodayStr}`
           : payload.message ||
             (status === "OPEN"
-              ? `${date} (${dayOfWeekLabel}) 정상 운영이 확인되었습니다.`
+              ? isEn
+                ? `Confirmed open on ${date} (${dayOfWeekLabel}).`
+                : `${date} (${dayOfWeekLabel}) 정상 운영이 확인되었습니다.`
+              : isEn
+              ? "Not confirmed in official Visit Seoul data; please verify locally."
               : "서울관광 공식 데이터에서 확인되지 않아 현장 확인이 필요합니다."),
       verificationNotes: citation ? [citation] : [],
       sources: ["Visit Seoul", "KASI 공휴일"],
       alternatives,
+      lang,
     });
   }
 

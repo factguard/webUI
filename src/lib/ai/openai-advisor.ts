@@ -1,13 +1,18 @@
 import type {
   AiGroundedAnswer,
+  DetectedLang,
   ItineraryProposal,
   ItineraryStop,
+  McpLang,
   McpSource,
   ParsedStopInput,
   PlaceVerificationResult,
 } from "@/lib/types";
 import { formatKstNowShort } from "@/lib/kst-time";
-import type { SeoulPlaceRecord } from "@/lib/mcp/seoul-facts";
+import {
+  getLocalizedPlaceMeta,
+  type SeoulPlaceRecord,
+} from "@/lib/mcp/seoul-facts";
 
 export const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
 
@@ -133,9 +138,22 @@ export async function extractPlaceCandidatesWithOpenAI(
     .slice(0, 3);
 }
 
+function getLanguageInstruction(
+  detectedLang: DetectedLang,
+  languageName: string
+): string {
+  if (detectedLang === "ko") {
+    return "반드시 자연스러운 한국어로 작성하세요.";
+  }
+  if (detectedLang === "en") {
+    return "You MUST write the entire response in the EXACT same language as the user's input (English, or if the user wrote in another Latin-script language, use that exact language). Do NOT reply in Korean.";
+  }
+  return `You MUST write the entire response in ${languageName} (matching the user's input language). Do NOT reply in Korean.`;
+}
+
 /**
  * MCP 검증 결과(Visit Seoul · KASI 공휴일 · ODsay 경로)만을 근거로
- * 사용자 질문에 대한 자연스럽고 결정론적인 한국어 답변을 OpenAI로 생성합니다.
+ * 사용자 입력 언어에 맞춰 자연스럽고 결정론적인 답변을 OpenAI로 생성합니다.
  */
 export async function generateGroundedPlaceAnswer(params: {
   query: string;
@@ -143,14 +161,22 @@ export async function generateGroundedPlaceAnswer(params: {
   targetTime?: string;
   results: PlaceVerificationResult[];
   mcpMode: "live_mcp" | "deterministic_local";
+  lang?: McpLang;
+  detectedLang?: DetectedLang;
+  languageName?: string;
 }): Promise<AiGroundedAnswer | undefined> {
   if (params.results.length === 0) return undefined;
+
+  const lang: McpLang = params.lang ?? "ko";
+  const detectedLang: DetectedLang = params.detectedLang ?? lang;
+  const languageName =
+    params.languageName ?? (lang === "en" ? "English" : "Korean");
 
   const compactFacts = params.results.map((r) => ({
     placeName: r.placeName,
     category: r.category,
     district: r.district,
-    queryDate: `${r.queryDate} (${r.dayOfWeekLabel}요일)`,
+    queryDate: `${r.queryDate} (${r.dayOfWeekLabel})`,
     queryTime: r.queryTime ?? null,
     status: r.status,
     statusLabel: r.statusLabel,
@@ -173,19 +199,21 @@ export async function generateGroundedPlaceAnswer(params: {
   }));
 
   const systemPrompt = [
-    "당신은 '서울 팩트가드(Seoul FactGuard)'의 공식 데이터 기반 서울 여행 어시스턴트입니다.",
-    "반드시 제공된 MCP 검증 데이터(Visit Seoul, KASI 공휴일, ODsay 경로)만 근거로 한국어 답변을 작성하세요.",
-    "규칙:",
-    "1. MCP 데이터에 없는 운영시간·휴무일·브레이크타임을 절대 추측하거나 지어내지 마세요.",
-    "2. 각 장소의 상태(정상 운영 / 주의 / 휴무), 핵심 운영시간·휴무일·브레이크타임 사유를 한눈에 이해되게 정리하세요.",
-    "3. 휴무(CLOSED) 또는 주의(CAUTION) 장소가 있으면 검증된 대체 장소(verifiedAlternatives)나 방문 시간 조정 팁을 구체적으로 제안하세요.",
-    "4. 마크다운 헤딩(#)은 쓰지 말고, 짧은 요약 문장 1~2줄과 간결한 불릿('- ') 3~5개로 가독성 높게 답변하세요.",
-    "5. 모든 날짜와 시각은 KST 기준으로 안내하세요.",
+    "You are the official fact-grounded Seoul travel assistant for 'Seoul FactGuard'.",
+    getLanguageInstruction(detectedLang, languageName),
+    "Base your answer EXCLUSIVELY on the provided MCP verification data (Visit Seoul, KASI public holidays, ODsay transit).",
+    "RULES:",
+    "1. NEVER guess or invent opening hours, closed days, or break times not present in the MCP data.",
+    "2. Clearly state each venue's status (Open / Caution / Closed), exact operating hours, regular closed days, and break time / last entry.",
+    "3. If a venue is CLOSED or CAUTION, recommend the verified alternatives (verifiedAlternatives) or practical timing adjustments.",
+    "4. Do NOT use markdown headings (#). Format cleanly with a 1-2 sentence summary followed by 3-5 concise bullet points ('- ').",
+    "5. Keep all times in KST and preserve exact numbers (hours, dates, phone numbers, distances).",
   ].join("\n");
 
   const userPrompt = JSON.stringify(
     {
       userQuery: params.query,
+      detectedLanguage: languageName,
       targetDateKst: params.targetDate,
       targetTimeKst: params.targetTime ?? null,
       mcpMode: params.mcpMode,
@@ -237,8 +265,16 @@ export async function generateAiItineraryProposalDrafts(params: {
   existingProposals: ItineraryProposal[];
   catalogPlaces: SeoulPlaceRecord[];
   desiredCount?: number;
+  lang?: McpLang;
+  detectedLang?: DetectedLang;
+  languageName?: string;
 }): Promise<{ drafts: AiProposalDraft[]; model: string } | null> {
   const desiredCount = params.desiredCount ?? 3;
+  const lang: McpLang = params.lang ?? "ko";
+  const detectedLang: DetectedLang = params.detectedLang ?? lang;
+  const languageName =
+    params.languageName ?? (lang === "en" ? "English" : "Korean");
+  const isEn = lang === "en";
 
   const compactOriginal = params.originalStops.map((s) => ({
     order: s.order,
@@ -253,14 +289,17 @@ export async function generateAiItineraryProposalDrafts(params: {
     reason: s.reason,
   }));
 
-  const compactCatalog = params.catalogPlaces.map((p) => ({
-    name: p.name,
-    category: p.category,
-    district: p.district,
-    operatingHours: p.operatingHoursText,
-    closedDays: p.closedDaysText,
-    breakTime: p.breakTimeText ?? null,
-  }));
+  const compactCatalog = params.catalogPlaces.map((p) => {
+    const meta = getLocalizedPlaceMeta(p, lang);
+    return {
+      name: meta.name,
+      category: meta.category,
+      district: meta.district,
+      operatingHours: meta.operatingHours,
+      closedDays: meta.closedDays,
+      breakTime: meta.breakTime ?? null,
+    };
+  });
 
   const existingSummary = params.existingProposals.map((p) => ({
     title: p.title,
@@ -271,16 +310,23 @@ export async function generateAiItineraryProposalDrafts(params: {
   const systemPrompt = [
     "You are the AI itinerary optimization engine for Seoul FactGuard.",
     "You receive an original Seoul travel itinerary that has ALREADY been verified by MCP tools (Visit Seoul, KASI holidays, ODsay transit), including CLOSED/CAUTION conflicts.",
-    `Generate ${desiredCount} DISTINCT, realistic, conflict-free alternative itinerary proposals in Korean JSON.`,
+    getLanguageInstruction(detectedLang, languageName),
+    `Generate ${desiredCount} DISTINCT, realistic, conflict-free alternative itinerary proposals in JSON, with ALL natural-language fields (strategyTag, badgeTitle, title, summary, why, placeName, memo) written in ${languageName}.`,
     "Each proposal MUST follow a genuinely different strategy so the user can compare meaningful choices:",
-    "- Strategy A (동선 최적화): Minimize travel distance/time, shift meal times before break times, replace closed venues with nearby open venues.",
-    "- Strategy B (유사 테마 대체): Keep the original time slots and cultural/food theme, replacing ONLY conflicted venues with verified open venues of a similar theme.",
-    "- Strategy C (여유·순서 재배치): Reorder stops or adjust schedule pacing (e.g., indoor museum + walking/night view balance) so every stop is comfortably open without tight transitions.",
+    isEn
+      ? "- Strategy A (Route Optimized): Minimize travel distance/time, shift meal times before break times, replace closed venues with nearby open venues."
+      : "- Strategy A (동선 최적화): Minimize travel distance/time, shift meal times before break times, replace closed venues with nearby open venues.",
+    isEn
+      ? "- Strategy B (Similar Theme): Keep the original time slots and cultural/food theme, replacing ONLY conflicted venues with verified open venues of a similar theme."
+      : "- Strategy B (유사 테마 대체): Keep the original time slots and cultural/food theme, replacing ONLY conflicted venues with verified open venues of a similar theme.",
+    isEn
+      ? "- Strategy C (Balanced Pacing): Reorder stops or adjust schedule pacing (e.g., indoor museum + walking/night view balance) so every stop is comfortably open without tight transitions."
+      : "- Strategy C (여유·순서 재배치): Reorder stops or adjust schedule pacing (e.g., indoor museum + walking/night view balance) so every stop is comfortably open without tight transitions.",
     "STRICT RULES:",
-    "1. NEVER choose a replacement venue that is closed on the target weekday (check closedDays in catalogPlaces!).",
+    "1. NEVER choose a replacement venue that is closed on the target weekday (check closedDays in verifiedSeoulCatalog!).",
     "2. Avoid restaurant break times and last-order cutoffs.",
     "3. Keep 24-hour HH:mm format for startTime and endTime, in chronological order.",
-    "4. Prefer exact place names from catalogPlaces when choosing replacements so MCP can deterministically verify them, while preserving healthy original stops.",
+    "4. Prefer exact place names from verifiedSeoulCatalog when choosing replacements so MCP can deterministically verify them, while preserving healthy original stops.",
     "5. Do NOT duplicate an existing proposal's exact place+time sequence.",
     'Return ONLY valid JSON matching: {"proposals": [{"strategyTag": string, "badgeTitle": string, "title": string, "summary": string, "why": string, "stops": [{"date": "YYYY-MM-DD", "startTime": "HH:mm", "endTime": "HH:mm", "placeName": string, "memo": string | null}]}]}',
   ].join("\n");
@@ -288,7 +334,8 @@ export async function generateAiItineraryProposalDrafts(params: {
   const userPrompt = JSON.stringify(
     {
       targetDateKst: params.date,
-      weekdayKorean: `${params.dayOfWeekLabel}요일`,
+      weekday: params.dayOfWeekLabel,
+      outputLanguage: languageName,
       originalVerifiedStops: compactOriginal,
       existingMcpProposals: existingSummary,
       verifiedSeoulCatalog: compactCatalog,
@@ -359,16 +406,28 @@ export async function generateAiItineraryProposalDrafts(params: {
     if (validStops.length === 0) continue;
 
     drafts.push({
-      strategyTag: raw.strategyTag?.trim() || "AI 추천 대안",
-      badgeTitle: raw.badgeTitle?.trim() || raw.strategyTag?.trim() || "AI 대안",
-      title: raw.title?.trim() || "AI · MCP 교차 검증 추천 코스",
+      strategyTag:
+        raw.strategyTag?.trim() || (isEn ? "AI Recommendation" : "AI 추천 대안"),
+      badgeTitle:
+        raw.badgeTitle?.trim() ||
+        raw.strategyTag?.trim() ||
+        (isEn ? "AI Option" : "AI 대안"),
+      title:
+        raw.title?.trim() ||
+        (isEn
+          ? "AI + MCP Cross-Verified Course"
+          : "AI · MCP 교차 검증 추천 코스"),
       summary:
         raw.summary?.trim() ||
-        "MCP 검증 데이터를 바탕으로 충돌을 해소하도록 재구성한 AI 추천 일정입니다.",
+        (isEn
+          ? "AI-optimized alternative itinerary cross-verified against official MCP data."
+          : "MCP 검증 데이터를 바탕으로 충돌을 해소하도록 재구성한 AI 추천 일정입니다."),
       why:
         raw.why?.trim() ||
         raw.summary?.trim() ||
-        "AI 최적화 및 MCP 재검증을 통과한 대안 일정",
+        (isEn
+          ? "AI-optimized and re-verified via MCP"
+          : "AI 최적화 및 MCP 재검증을 통과한 대안 일정"),
       stops: validStops,
     });
   }

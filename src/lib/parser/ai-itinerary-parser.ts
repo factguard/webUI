@@ -640,16 +640,17 @@ export async function parseItineraryWithAI(
   text: string,
   options?: { date?: string; title?: string }
 ): Promise<ParsedItineraryResult> {
-  const llmResult = await tryExternalLlmItineraryParse(text, options?.date);
+  const inferredDate = options?.date || extractDateFromText(text);
+  const llmResult = await tryExternalLlmItineraryParse(text, inferredDate);
   if (llmResult && llmResult.stops.length > 0) {
     return {
       ...llmResult,
       title: options?.title || llmResult.title,
-      date: options?.date || llmResult.date,
+      date: options?.date || inferredDate || llmResult.date,
     };
   }
 
-  const structured = parseItineraryStructuredDeterministic(text, options?.date);
+  const structured = parseItineraryStructuredDeterministic(text, inferredDate);
   return {
     ...structured,
     title: options?.title || structured.title,

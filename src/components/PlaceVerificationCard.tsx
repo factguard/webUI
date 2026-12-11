@@ -18,6 +18,7 @@ interface PlaceVerificationCardProps {
 }
 
 export function PlaceVerificationCard({ result }: PlaceVerificationCardProps) {
+  const isEn = result.lang === "en";
   const borderAccent =
     result.status === "CLOSED"
       ? "border-rose-200"
@@ -66,19 +67,25 @@ export function PlaceVerificationCard({ result }: PlaceVerificationCardProps) {
         <dl className="mt-4 space-y-2 text-xs">
           <div className="flex items-start gap-2.5">
             <Calendar className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
-            <dt className="text-slate-500 w-20 shrink-0">검증 기준일</dt>
+            <dt className="text-slate-500 w-20 shrink-0">
+              {isEn ? "Date" : "검증 기준일"}
+            </dt>
             <dd className="text-slate-800 font-medium">
               {result.queryDate.replace(/-/g, ".")} ({result.dayOfWeekLabel})
               {result.queryTime ? ` · ${result.queryTime}` : ""}
               {result.isPublicHoliday && result.publicHolidayName
-                ? ` · 공휴일(${result.publicHolidayName})`
+                ? isEn
+                  ? ` · Holiday (${result.publicHolidayName})`
+                  : ` · 공휴일(${result.publicHolidayName})`
                 : ""}
             </dd>
           </div>
 
           <div className="flex items-start gap-2.5">
             <Clock className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
-            <dt className="text-slate-500 w-20 shrink-0">운영 시간</dt>
+            <dt className="text-slate-500 w-20 shrink-0">
+              {isEn ? "Hours" : "운영 시간"}
+            </dt>
             <dd className="text-slate-800 font-medium">
               {result.operatingHours}
             </dd>
@@ -86,14 +93,18 @@ export function PlaceVerificationCard({ result }: PlaceVerificationCardProps) {
 
           <div className="flex items-start gap-2.5">
             <Info className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
-            <dt className="text-slate-500 w-20 shrink-0">정기 휴무</dt>
+            <dt className="text-slate-500 w-20 shrink-0">
+              {isEn ? "Closed" : "정기 휴무"}
+            </dt>
             <dd className="text-slate-800 font-medium">{result.closedDays}</dd>
           </div>
 
           {result.breakTime && (
             <div className="flex items-start gap-2.5">
               <Clock className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
-              <dt className="text-slate-500 w-20 shrink-0">브레이크타임</dt>
+              <dt className="text-slate-500 w-20 shrink-0">
+                {isEn ? "Break Time" : "브레이크타임"}
+              </dt>
               <dd className="text-amber-800 font-semibold">
                 {result.breakTime}
               </dd>
@@ -103,14 +114,18 @@ export function PlaceVerificationCard({ result }: PlaceVerificationCardProps) {
           {result.nightOpeningNote && (
             <div className="flex items-start gap-2.5">
               <Moon className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
-              <dt className="text-slate-500 w-20 shrink-0">야간 운영</dt>
+              <dt className="text-slate-500 w-20 shrink-0">
+                {isEn ? "Night Hours" : "야간 운영"}
+              </dt>
               <dd className="text-slate-700">{result.nightOpeningNote}</dd>
             </div>
           )}
 
           <div className="flex items-start gap-2.5">
             <MapPin className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
-            <dt className="text-slate-500 w-20 shrink-0">주소</dt>
+            <dt className="text-slate-500 w-20 shrink-0">
+              {isEn ? "Address" : "주소"}
+            </dt>
             <dd className="text-slate-600">{result.address}</dd>
           </div>
         </dl>
@@ -119,7 +134,7 @@ export function PlaceVerificationCard({ result }: PlaceVerificationCardProps) {
         {result.status !== "OPEN" && result.alternatives.length > 0 && (
           <div className="mt-4 pt-3.5 border-t border-slate-100">
             <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-2">
-              정상 운영 대체 장소 제안
+              {isEn ? "Verified Open Alternatives" : "정상 운영 대체 장소 제안"}
             </p>
             <div className="space-y-2">
               {result.alternatives.map((alt) => (
@@ -150,7 +165,7 @@ export function PlaceVerificationCard({ result }: PlaceVerificationCardProps) {
       <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
           <ShieldCheck className="w-3.5 h-3.5 text-[#1D4ED8]" />
-          <span>MCP 사실 검증</span>
+          <span>{isEn ? "MCP Fact Verified" : "MCP 사실 검증"}</span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           {result.sources.map((src) => (
@@ -158,7 +173,13 @@ export function PlaceVerificationCard({ result }: PlaceVerificationCardProps) {
               key={src}
               className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium"
             >
-              {src}
+              {isEn
+                ? src === "KASI 공휴일"
+                  ? "KASI Holidays"
+                  : src === "ODsay 경로"
+                  ? "ODsay Transit"
+                  : src
+                : src}
             </span>
           ))}
         </div>

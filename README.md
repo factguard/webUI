@@ -127,6 +127,7 @@ webUI/
 │       │   └── file-extractor.ts         # .txt/.md/.pdf(unpdf) 서버 검증 및 텍스트 추출기
 │       ├── intent-router.ts              # 자연어/첨부파일 의도 분류 및 KST 날짜·시각 추출기
 │       ├── kst-time.ts                   # 전 계층 공통 KST(UTC+9) 날짜·시각 포맷/계산 유틸
+│       ├── language.ts                   # 숫자·시간·전화번호 제외 자동 언어 감지 유틸 (ko/en/ja/zh)
 │       ├── types.ts                      # 전 계층 공유 TypeScript 도메인 인터페이스·에러 코드
 │       └── upload-validation.ts          # 허용 확장자(.txt, .pdf, .md)·5MB 용량 공통 검증 유틸
 ├── .env.example                          # 환경 변수 템플릿 (MCP URL, 선택적 AI 파서 키)
@@ -163,6 +164,7 @@ webUI/
 
 #### 5) `src/lib/` — 핵심 비즈니스 로직 및 도메인 모델
 - **`kst-time.ts`**: Cloudflare Workers(UTC 런타임) 및 브라우저 타임존과 무관하게 항상 한국 표준시(`KST, UTC+9`) 기준으로 현재 날짜(`YYYY-MM-DD`), 요일·상대 날짜(`오늘`/`내일`/`모레`/요일), 동기화·질의 시각(`YYYY.MM.DD HH:mm KST`, `HH:mm KST`)을 계산합니다.
+- **`language.ts`**: 시간(`09:30`, `2:00 PM`), 날짜, 전화번호, 숫자, URL을 제외한 순수 문자로 입력 언어를 자동 감지해 질의응답(`/query`)과 일정 검증(`/itinerary`) 결과 및 MCP(`lang: "ko" | "en"`)·OpenAI 응답 언어를 맞춥니다.
 - **`types.ts`**: `VerificationStatus`, `PlaceVerificationResult`, `ItineraryPlan`, `ItineraryProposal`, `ItineraryErrorCode` 등 클라이언트·서버 전 계층에서 공유하는 타입 계약입니다.
 - **`intent-router.ts`**: 입력 문구와 파일 첨부 여부를 분석해 `place_query`와 `itinerary_verify` 의도를 결정론적으로 분기하고, KST 기준 날짜(`2026-12-14`, `12월 14일`, `오늘`/`내일`/`월요일`, `크리스마스`)·시각(`14:40`, `오후 2시 40분`)·특수 질의(야간개장/브레이크타임)를 추출합니다.
 - **`upload-validation.ts`**: 허용 확장자(`.txt`, `.pdf`, `.md`), MIME 타입, 최대 용량(`5MB`), 안내 문구 및 검증 함수를 클라이언트와 서버가 동일 규칙으로 공유하도록 캡슐화합니다.
