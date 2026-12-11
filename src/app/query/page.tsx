@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -87,6 +87,13 @@ export default function QueryPage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (queryHistory.length > 0 || loading) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [queryHistory.length, loading]);
 
   const handleSelectFile = (picked: File | null) => {
     setErrorMessage(null);
@@ -250,54 +257,8 @@ export default function QueryPage() {
         </div>
       </div>
 
-      {/* Conversational Verification Card List */}
+      {/* Conversational Verification Card List (oldest -> newest at bottom) */}
       <div className="flex-1 space-y-6 pb-44 md:pb-8">
-        {loading && (
-          <div className="rounded-2xl bg-white border border-blue-200 p-4 flex items-center gap-3 text-sm text-slate-700 shadow-2xs">
-            <Loader2 className="w-4 h-4 text-[#1D4ED8] animate-spin shrink-0" />
-            <span>
-              {selectedFile
-                ? "첨부된 일정표에서 텍스트를 추출·AI 파싱하고 원격 MCP + OpenAI로 대안 일정을 검증하고 있습니다..."
-                : "MCP 도구(Visit Seoul · KASI · ODsay) 공식 데이터를 조회하고 OpenAI 팩트 기반 답변을 생성하고 있습니다..."}
-            </span>
-          </div>
-        )}
-
-        {errorMessage && (
-          <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3.5 space-y-1.5">
-            <div className="flex items-start gap-2 text-xs sm:text-sm font-semibold text-rose-800">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-            {errorSuggestion && (
-              <p className="text-xs text-rose-700 pl-6 leading-relaxed">
-                {errorSuggestion}
-              </p>
-            )}
-            {showManualRedirect && (
-              <div className="pl-6 pt-1 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => router.push("/itinerary?new=1")}
-                  className="text-xs font-semibold text-[#1D4ED8] hover:underline"
-                >
-                  일정 직접 입력 창 열기
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedFile(null);
-                    textInputRef.current?.focus();
-                  }}
-                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
-                >
-                  아래 입력창에 바로 입력
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
         {queryHistory.length === 0 && !loading && (
           <div className="rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 text-center space-y-3 shadow-2xs">
             <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-100 text-[#1D4ED8] flex items-center justify-center mx-auto">
@@ -404,6 +365,54 @@ export default function QueryPage() {
             </section>
           );
         })}
+
+        {loading && (
+          <div className="rounded-2xl bg-white border border-blue-200 p-4 flex items-center gap-3 text-sm text-slate-700 shadow-2xs">
+            <Loader2 className="w-4 h-4 text-[#1D4ED8] animate-spin shrink-0" />
+            <span>
+              {selectedFile
+                ? "첨부된 일정표에서 텍스트를 추출·AI 파싱하고 원격 MCP + OpenAI로 대안 일정을 검증하고 있습니다..."
+                : "MCP 도구(Visit Seoul · KASI · ODsay) 공식 데이터를 조회하고 OpenAI 팩트 기반 답변을 생성하고 있습니다..."}
+            </span>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3.5 space-y-1.5">
+            <div className="flex items-start gap-2 text-xs sm:text-sm font-semibold text-rose-800">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+            {errorSuggestion && (
+              <p className="text-xs text-rose-700 pl-6 leading-relaxed">
+                {errorSuggestion}
+              </p>
+            )}
+            {showManualRedirect && (
+              <div className="pl-6 pt-1 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => router.push("/itinerary?new=1")}
+                  className="text-xs font-semibold text-[#1D4ED8] hover:underline"
+                >
+                  일정 직접 입력 창 열기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFile(null);
+                    textInputRef.current?.focus();
+                  }}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
+                >
+                  아래 입력창에 바로 입력
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div ref={bottomRef} />
       </div>
 
       {/* Unified Input Bar with Drag & Drop (.txt, .pdf, .md only) */}

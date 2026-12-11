@@ -137,7 +137,12 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (Array.isArray(savedQueries)) {
-      setQueryHistory(savedQueries);
+      const sortedQueries = [...savedQueries].sort((a, b) => {
+        const aTs = Number(a.id.replace(/^qh-/, "")) || 0;
+        const bTs = Number(b.id.replace(/^qh-/, "")) || 0;
+        return aTs - bTs;
+      });
+      setQueryHistory(sortedQueries);
     }
 
     setStorageHydrated(true);
@@ -271,7 +276,7 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
       results: response.results,
       aiAnswer: response.aiAnswer,
     };
-    setQueryHistory((prev) => [newItem, ...prev]);
+    setQueryHistory((prev) => [...prev, newItem]);
   }, []);
 
   const clearQueryHistory = useCallback(() => {

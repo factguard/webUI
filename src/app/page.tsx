@@ -456,7 +456,7 @@ export default function HomePage() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                {queryHistory.slice(0, 3).map((item) => (
+                {[...queryHistory].reverse().slice(0, 3).map((item) => (
                   <Link
                     key={item.id}
                     href="/query"
