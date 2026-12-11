@@ -1,0 +1,326 @@
+"use client";
+
+import React, { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  ArrowUp,
+  FileText,
+  Loader2,
+  Paperclip,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { useFactGuard } from "@/context/FactGuardContext";
+import { SegmentedModeTabs } from "@/components/SegmentedModeTabs";
+import { PlaceVerificationCard } from "@/components/PlaceVerificationCard";
+import { classifyIntent } from "@/lib/intent-router";
+import type {
+  ItineraryVerificationResponse,
+  PlaceQueryResponse,
+} from "@/lib/types";
+
+const QUICK_CHIPS = [
+  {
+    label: "궁궐 휴무일 확인",
+    query: "12월 14일 월요일 경복궁과 창덕궁 휴무일 비교해 줘",
+  },
+  {
+    label: "식당 브레이크타임 조회",
+    query: "광화문 국밥과 안국 깡통만두 브레이크타임 조회해 줘",
+  },
+  {
+    label: "야간개장 운영 여부",
+    query: "12월 15일 화요일 덕수궁과 경복궁 야간개장 운영 여부 확인해 줘",
+  },
+  {
+    label: "종로 코스 자동 검증",
+    query: "12월 14일 월요일 09:30 경복궁 -> 12:00 창덕궁 -> 14:40 광화문 국밥 -> 17:00 청계천 코스 검증해 줘",
+  },
+];
+
+export default function QueryPage() {
+  const router = useRouter();
+  const { queryHistory, appendQueryResult, addAndActivateItinerary } =
+    useFactGuard();
+
+  const [inputText, setInputText] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const executeQuery = async (rawQuery: string, attachedFile: File | null) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed && !attachedFile) return;
+
+    setLoading(true);
+    setErrorMessage(null);
+
+    try {
+      const intentResult = classifyIntent(trimmed, {
+        hasAttachment: Boolean(attachedFile),
+      });
+
+      if (intentResult.intent === "itinerary_verify") {
+        let res: Response;
+        if (attachedFile) {
+          const formData = new FormData();
+          formData.append("file", attachedFile);
+          if (trimmed) formData.append("rawText", trimmed);
+          if (intentResult.extractedDate) {
+            formData.append("date", intentResult.extractedDate);
+          }
+          res = await fetch("/api/verify/itinerary", {
+            method: "POST",
+            body: formData,
+          });
+        } else {
+          res = await fetch("/api/verify/itinerary", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              rawText: trimmed,
+              date: intentResult.extractedDate,
+            }),
+          });
+        }
+
+        if (!res.ok) {
+          throw new Error("일정 검증에 실패했습니다.");
+        }
+
+        const data = (await res.json()) as ItineraryVerificationResponse;
+        addAndActivateItinerary(data.itinerary, intentResult.confidenceReason);
+        setInputText("");
+        setSelectedFile(null);
+        router.push("/itinerary");
+        return;
+      }
+
+      const res = await fetch("/api/verify/place", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: trimmed,
+          targetDate: intentResult.extractedDate,
+          targetTime: intentResult.extractedTime,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error("장소 운영 정보 조회에 실패했습니다.");
+      }
+
+      const data = (await res.json()) as PlaceQueryResponse;
+      appendQueryResult(data);
+      setInputText("");
+      setSelectedFile(null);
+    } catch {
+      setErrorMessage(
+        "MCP 검증 서버 응답 처리 중 오류가 발생했습니다. 다시 시도해 주세요."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void executeQuery(inputText, selectedFile);
+  };
+
+  const handleChipClick = (chipQuery: string) => {
+    setInputText(chipQuery);
+    void executeQuery(chipQuery, null);
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto flex flex-col min-h-[calc(100vh-8rem)] md:min-h-[calc(100vh-4rem)]">
+      {/* Top Segmented Mode Tab (Mobile primary, subtle compact switcher on PC) */}
+      <div className="mb-4 md:mb-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="md:hidden">
+          <SegmentedModeTabs active="query" />
+        </div>
+
+        <div className="hidden md:block">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#1D4ED8]">
+            <ShieldCheck className="w-4 h-4" />
+            <span>Visit Seoul · KASI 공휴일 결정론적 조회</span>
+          </div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-1">
+            장소·운영 실시간 질의
+          </h1>
+          <p className="text-xs text-slate-500 mt-1">
+            단일 장소 또는 복수 장소 비교 질의를 입력하면 MCP 데이터 기반으로 운영 여부를 확인합니다.
+          </p>
+        </div>
+
+        <div className="hidden md:block w-72 shrink-0">
+          <SegmentedModeTabs active="query" />
+        </div>
+      </div>
+
+      {/* Conversational Verification Card List */}
+      <div className="flex-1 space-y-6 pb-40 md:pb-8">
+        {loading && (
+          <div className="rounded-2xl bg-white border border-blue-200 p-4 flex items-center gap-3 text-sm text-slate-700 shadow-2xs">
+            <Loader2 className="w-4 h-4 text-[#1D4ED8] animate-spin shrink-0" />
+            <span>
+              MCP 도구(Visit Seoul · KASI 공휴일 · ODsay)에서 공식 운영 데이터를 조회하고 있습니다...
+            </span>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-medium text-rose-700">
+            {errorMessage}
+          </div>
+        )}
+
+        {queryHistory.map((turn) => {
+          const isComparison = turn.results.length >= 2;
+          return (
+            <section
+              key={turn.id}
+              className="space-y-3"
+              aria-label="질의 검증 결과"
+            >
+              {/* User Query Bubble */}
+              <div className="flex justify-end">
+                <div className="max-w-[90%] sm:max-w-[80%] rounded-2xl rounded-tr-sm bg-[#1D4ED8] text-white px-4 py-3 shadow-2xs">
+                  <p className="text-sm font-medium leading-relaxed">
+                    {turn.query}
+                  </p>
+                  <div className="mt-1.5 flex items-center justify-end gap-2 text-[10px] text-blue-100">
+                    <span>기준일 {turn.targetDate.replace(/-/g, ".")}</span>
+                    {turn.targetTime && <span>· {turn.targetTime}</span>}
+                    <span>· {turn.createdAt}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Assistant Deterministic Verification Cards */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    서울 팩트가드 검증 결과
+                    {isComparison
+                      ? ` (${turn.results.length}곳 비교)`
+                      : ""}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    추측 배제 · 공식 데이터 기반
+                  </span>
+                </div>
+
+                {/* PC 2-column side-by-side comparison when 2+ places */}
+                <div
+                  className={
+                    isComparison
+                      ? "grid grid-cols-1 md:grid-cols-2 gap-4"
+                      : "grid grid-cols-1 gap-4"
+                  }
+                >
+                  {turn.results.map((result) => (
+                    <PlaceVerificationCard key={result.id} result={result} />
+                  ))}
+                </div>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {/* Unified Input Bar: Fixed above mobile bottom nav / Sticky at bottom on PC */}
+      <div className="fixed bottom-16 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-3.5 py-3 md:static md:mt-auto md:bg-white md:border md:border-slate-200 md:rounded-2xl md:p-4 md:shadow-xs">
+        <div className="max-w-4xl mx-auto">
+          {/* Selected Attachment Preview */}
+          {selectedFile && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                <span className="text-xs font-semibold text-slate-800 truncate">
+                  {selectedFile.name}
+                </span>
+                <span className="text-[11px] text-[#1D4ED8] shrink-0">
+                  전체 코스 자동 검증
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedFile(null)}
+                className="p-1 rounded text-slate-500 hover:text-slate-800"
+                aria-label="첨부 파일 제거"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.txt,.png,.jpg,.jpeg,.webp"
+              className="hidden"
+              onChange={(e) => {
+                const picked = e.target.files?.[0] ?? null;
+                setSelectedFile(picked);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-10 h-10 rounded-xl border border-slate-300 bg-[#F8FAFC] hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0 transition-colors"
+              title="일정표 파일 첨부 (PDF/TXT/이미지)"
+              aria-label="일정표 파일 첨부"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
+            <input
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              placeholder="장소 운영시간·휴무일 질문 또는 전체 여행 코스 입력"
+              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl border border-slate-300 bg-[#F8FAFC] focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1D4ED8] focus:ring-1 focus:ring-[#1D4ED8]"
+            />
+
+            <button
+              type="submit"
+              disabled={loading || (!inputText.trim() && !selectedFile)}
+              className="w-10 h-10 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white flex items-center justify-center shrink-0 transition-colors disabled:opacity-45"
+              aria-label="질의 전송"
+            >
+              {loading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ArrowUp className="w-4 h-4" />
+              )}
+            </button>
+          </form>
+
+          {/* Helper Text */}
+          <p className="mt-2 text-[11px] text-slate-500 px-1">
+            일정표(PDF/TXT/이미지) 첨부 시 전체 코스 자동 검증
+          </p>
+
+          {/* Quick Query Example Chips (Visible on PC, compact horizontal scroll on Mobile) */}
+          <div className="mt-2.5 flex items-center gap-2 overflow-x-auto pb-0.5 md:flex-wrap">
+            {QUICK_CHIPS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                disabled={loading}
+                onClick={() => handleChipClick(chip.query)}
+                className="px-3 py-1.5 rounded-full bg-[#F8FAFC] hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-xs font-medium text-slate-700 hover:text-[#1D4ED8] whitespace-nowrap transition-colors shrink-0"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
