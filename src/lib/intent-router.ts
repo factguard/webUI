@@ -79,7 +79,8 @@ export function classifyIntent(
   if (options?.hasAttachment) {
     return {
       intent: "itinerary_verify",
-      confidenceReason: "일정표 파일이 첨부되어 전체 코스 자동 검증 모드로 전환합니다.",
+      confidenceReason:
+        "일정표(TXT, PDF, MD) 파일이 첨부되어 AI 파싱 후 MCP 전체 코스 자동 검증을 실행했습니다.",
       extractedDate: extractedDate ?? "2026-12-14",
       extractedTime,
       extractedPlaces: matchedPlaces.map((p) => p.name),

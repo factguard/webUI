@@ -64,7 +64,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "gyeongbokgung",
     name: "경복궁",
-    aliases: ["경복궁", "광화문 경복궁", "경복궁 야간개장", "gyeongbokgung"],
+    aliases: ["경복궁", "광화문 경복궁", "경복궁 야간개장", "gyeongbokgung", "gyeongbokgung palace"],
     category: "고궁 · 문화유산",
     district: "종로구",
     address: "서울특별시 종로구 사직로 161",
@@ -87,7 +87,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "changdeokgung",
     name: "창덕궁 및 후원",
-    aliases: ["창덕궁", "창덕궁 후원", "비원", "changdeokgung"],
+    aliases: ["창덕궁", "창덕궁 후원", "비원", "changdeokgung", "changdeokgung palace"],
     category: "고궁 · 세계유산",
     district: "종로구",
     address: "서울특별시 종로구 율곡로 99",
@@ -110,7 +110,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "deoksugung",
     name: "덕수궁",
-    aliases: ["덕수궁", "덕수궁 돌담길", "덕수궁 야간개장", "deoksugung"],
+    aliases: ["덕수궁", "덕수궁 돌담길", "덕수궁 야간개장", "deoksugung", "deoksugung palace"],
     category: "고궁 · 문화유산",
     district: "중구",
     address: "서울특별시 중구 세종대로 99",
@@ -133,7 +133,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "changgyeonggung",
     name: "창경궁",
-    aliases: ["창경궁", "창경궁 대온실", "창경궁 야간개장", "changgyeonggung"],
+    aliases: ["창경궁", "창경궁 대온실", "창경궁 야간개장", "changgyeonggung", "changgyeonggung palace"],
     category: "고궁 · 문화유산",
     district: "종로구",
     address: "서울특별시 종로구 창경궁로 185",
@@ -156,7 +156,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "jongmyo",
     name: "종묘",
-    aliases: ["종묘", "종묘 사당", "jongmyo"],
+    aliases: ["종묘", "종묘 사당", "jongmyo", "jongmyo shrine"],
     category: "유네스코 세계유산 · 고궁권",
     district: "종로구",
     address: "서울특별시 종로구 종로 157",
@@ -179,7 +179,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "national-palace-museum",
     name: "국립고궁박물관",
-    aliases: ["국립고궁박물관", "고궁박물관", "경복궁 박물관"],
+    aliases: ["국립고궁박물관", "고궁박물관", "경복궁 박물관", "national palace museum"],
     category: "박물관 · 조선왕실 유물",
     district: "종로구",
     address: "서울특별시 종로구 효자로 12",
@@ -270,7 +270,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "bukchon-hanok",
     name: "북촌 한옥마을",
-    aliases: ["북촌", "북촌 한옥마을", "북촌한옥마을", "삼청동"],
+    aliases: ["북촌", "북촌 한옥마을", "북촌한옥마을", "삼청동", "bukchon", "bukchon hanok village"],
     category: "역사마을 · 도보 코스",
     district: "종로구",
     address: "서울특별시 종로구 계동길 37 일대",
@@ -291,7 +291,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "insadong-ssamziegil",
     name: "인사동 문화의 거리 · 쌈지길",
-    aliases: ["인사동", "쌈지길", "인사동 쌈지길"],
+    aliases: ["인사동", "쌈지길", "인사동 쌈지길", "insadong", "ssamziegil"],
     category: "복합문화공간 · 전통거리",
     district: "종로구",
     address: "서울특별시 종로구 인사동길 44",
@@ -311,7 +311,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "cheonggyecheon",
     name: "청계천 광장 · 광화문광장",
-    aliases: ["청계천", "청계광장", "광화문광장", "광화문 광장", "서울빛초롱축제"],
+    aliases: ["청계천", "청계광장", "광화문광장", "광화문 광장", "서울빛초롱축제", "cheonggyecheon", "gwanghwamun square"],
     category: "도심 광장 · 야간 산책",
     district: "중구 · 종로구",
     address: "서울특별시 종로구 세종대로 175 ~ 청계천로 1",
@@ -353,7 +353,7 @@ export const SEOUL_PLACES: SeoulPlaceRecord[] = [
   {
     id: "n-seoul-tower",
     name: "N서울타워 전망대",
-    aliases: ["남산타워", "N서울타워", "엔서울타워", "남산"],
+    aliases: ["남산타워", "N서울타워", "엔서울타워", "남산", "n seoul tower", "namsan tower"],
     category: "전망대 · 야경 명소",
     district: "용산구",
     address: "서울특별시 용산구 남산공원길 105",

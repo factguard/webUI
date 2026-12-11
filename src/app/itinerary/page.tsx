@@ -126,7 +126,12 @@ function TimelineCardList({
                   }`}
                 >
                   <p className="font-semibold">{stop.reason}</p>
-                  {stop.detailNote && (
+                  {stop.memo && (
+                    <p className="mt-1 text-[11px] font-medium text-slate-600">
+                      파싱 메모: {stop.memo}
+                    </p>
+                  )}
+                  {stop.detailNote && !stop.memo && (
                     <p className="mt-1 text-[11px] opacity-85">
                       {stop.detailNote}
                     </p>
@@ -542,6 +547,24 @@ function ItineraryContent() {
             <h1 className="text-lg sm:text-xl font-bold text-slate-900 mt-1.5 tracking-tight">
               {activeItinerary.title}
             </h1>
+
+            {activeItinerary.pipelineMeta && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                {activeItinerary.pipelineMeta.fileName && (
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-medium">
+                    파일: {activeItinerary.pipelineMeta.fileName}
+                  </span>
+                )}
+                <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-[#1D4ED8] font-medium">
+                  AI 파싱 {activeItinerary.pipelineMeta.parsedStopCount}개 경유지
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-medium">
+                  {activeItinerary.pipelineMeta.mcpMode === "live_mcp"
+                    ? "원격 MCP 실시간 검증"
+                    : "MCP 결정론적 폴백 검증"}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">

@@ -60,12 +60,21 @@ export interface PlaceQueryResponse {
   };
 }
 
+export interface ParsedStopInput {
+  date?: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  placeName: string;
+  memo?: string;
+}
+
 export interface ItineraryStop {
   id: string;
   order: number;
   startTime: string; // HH:mm
   endTime: string; // HH:mm
   placeName: string;
+  memo?: string;
   category: string;
   district: string;
   status: VerificationStatus;
@@ -116,16 +125,42 @@ export interface ItineraryPlan {
   alternatives: ItineraryProposal[];
   appliedProposalId?: string | null;
   originalStopsSnapshot?: ItineraryStop[];
+  pipelineMeta?: {
+    fileName?: string;
+    fileExtension?: ".txt" | ".pdf" | ".md";
+    parserMode: "ai_llm" | "structured_ai_extractor" | "direct_stops";
+    parsedStopCount: number;
+    mcpMode: "live_mcp" | "deterministic_local";
+    mcpEndpoint: string;
+    remoteFallbackReason?: string;
+  };
 }
 
 export interface ItineraryVerificationResponse {
   intent: "itinerary_verify";
   itinerary: ItineraryPlan;
+  parsedStops?: ParsedStopInput[];
   mcpMeta: {
     mode: "live_mcp" | "deterministic_local";
+    endpoint?: string;
+    remoteFallbackReason?: string;
     syncedAt: string;
     sourcesUsed: McpSource[];
   };
+}
+
+export type ItineraryErrorCode =
+  | "INVALID_FILE_TYPE"
+  | "FILE_TOO_LARGE"
+  | "UNREADABLE_PDF"
+  | "NO_STOPS_EXTRACTED"
+  | "INTERNAL_ERROR";
+
+export interface ItineraryErrorResponse {
+  errorCode: ItineraryErrorCode;
+  error: string;
+  suggestion?: string;
+  allowManualInput?: boolean;
 }
 
 export interface QueryConversationItem {

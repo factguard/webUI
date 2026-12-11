@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowUp,
   FileText,
   Loader2,
@@ -14,7 +15,13 @@ import { useFactGuard } from "@/context/FactGuardContext";
 import { SegmentedModeTabs } from "@/components/SegmentedModeTabs";
 import { PlaceVerificationCard } from "@/components/PlaceVerificationCard";
 import { classifyIntent } from "@/lib/intent-router";
+import {
+  ITINERARY_FILE_ACCEPT,
+  ITINERARY_UPLOAD_HELPER_TEXT,
+  validateItineraryFile,
+} from "@/lib/upload-validation";
 import type {
+  ItineraryErrorResponse,
   ItineraryVerificationResponse,
   PlaceQueryResponse,
 } from "@/lib/types";
@@ -34,7 +41,8 @@ const QUICK_CHIPS = [
   },
   {
     label: "종로 코스 자동 검증",
-    query: "12월 14일 월요일 09:30 경복궁 -> 12:00 창덕궁 -> 14:40 광화문 국밥 -> 17:00 청계천 코스 검증해 줘",
+    query:
+      "12월 14일 월요일 09:30 경복궁 -> 12:00 창덕궁 -> 14:40 광화문 국밥 -> 17:00 청계천 코스 검증해 줘",
   },
 ];
 
@@ -45,16 +53,63 @@ export default function QueryPage() {
 
   const [inputText, setInputText] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorSuggestion, setErrorSuggestion] = useState<string | null>(null);
+  const [showManualRedirect, setShowManualRedirect] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSelectFile = (picked: File | null) => {
+    setErrorMessage(null);
+    setErrorSuggestion(null);
+    setShowManualRedirect(false);
+
+    if (!picked) {
+      setSelectedFile(null);
+      return;
+    }
+
+    const validation = validateItineraryFile(picked);
+    if (!validation.valid) {
+      setSelectedFile(null);
+      setErrorMessage(validation.error ?? ".txt, .pdf, .md 파일만 지원합니다.");
+      setErrorSuggestion(
+        "일정표 파일은 .txt, .pdf, .md 확장자(최대 5MB)만 업로드할 수 있습니다."
+      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+
+    setSelectedFile(picked);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const dropped = e.dataTransfer.files?.[0] ?? null;
+    handleSelectFile(dropped);
+  };
 
   const executeQuery = async (rawQuery: string, attachedFile: File | null) => {
     const trimmed = rawQuery.trim();
     if (!trimmed && !attachedFile) return;
 
+    if (attachedFile) {
+      const validation = validateItineraryFile(attachedFile);
+      if (!validation.valid) {
+        setErrorMessage(validation.error ?? ".txt, .pdf, .md 파일만 지원합니다.");
+        setErrorSuggestion(null);
+        return;
+      }
+    }
+
     setLoading(true);
     setErrorMessage(null);
+    setErrorSuggestion(null);
+    setShowManualRedirect(false);
 
     try {
       const intentResult = classifyIntent(trimmed, {
@@ -86,13 +141,22 @@ export default function QueryPage() {
         }
 
         if (!res.ok) {
-          throw new Error("일정 검증에 실패했습니다.");
+          const errBody = (await res
+            .json()
+            .catch(() => null)) as ItineraryErrorResponse | null;
+          setErrorMessage(
+            errBody?.error ?? "일정 파일 분석 및 MCP 검증에 실패했습니다."
+          );
+          setErrorSuggestion(errBody?.suggestion ?? null);
+          setShowManualRedirect(Boolean(errBody?.allowManualInput));
+          return;
         }
 
         const data = (await res.json()) as ItineraryVerificationResponse;
         addAndActivateItinerary(data.itinerary, intentResult.confidenceReason);
         setInputText("");
         setSelectedFile(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
         router.push("/itinerary");
         return;
       }
@@ -136,7 +200,7 @@ export default function QueryPage() {
 
   return (
     <div className="max-w-4xl mx-auto flex flex-col min-h-[calc(100vh-8rem)] md:min-h-[calc(100vh-4rem)]">
-      {/* Top Segmented Mode Tab (Mobile primary, subtle compact switcher on PC) */}
+      {/* Top Segmented Mode Tab */}
       <div className="mb-4 md:mb-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="md:hidden">
           <SegmentedModeTabs active="query" />
@@ -151,7 +215,7 @@ export default function QueryPage() {
             장소·운영 실시간 질의
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            단일 장소 또는 복수 장소 비교 질의를 입력하면 MCP 데이터 기반으로 운영 여부를 확인합니다.
+            단일 장소 또는 복수 장소 비교 질의를 입력하거나, 일정표(.txt, .pdf, .md)를 첨부해 전체 코스를 검증하세요.
           </p>
         </div>
 
@@ -161,19 +225,50 @@ export default function QueryPage() {
       </div>
 
       {/* Conversational Verification Card List */}
-      <div className="flex-1 space-y-6 pb-40 md:pb-8">
+      <div className="flex-1 space-y-6 pb-44 md:pb-8">
         {loading && (
           <div className="rounded-2xl bg-white border border-blue-200 p-4 flex items-center gap-3 text-sm text-slate-700 shadow-2xs">
             <Loader2 className="w-4 h-4 text-[#1D4ED8] animate-spin shrink-0" />
             <span>
-              MCP 도구(Visit Seoul · KASI 공휴일 · ODsay)에서 공식 운영 데이터를 조회하고 있습니다...
+              {selectedFile
+                ? "첨부된 일정표에서 텍스트를 추출·AI 파싱하고 원격 MCP로 검증하고 있습니다..."
+                : "MCP 도구(Visit Seoul · KASI 공휴일 · ODsay)에서 공식 운영 데이터를 조회하고 있습니다..."}
             </span>
           </div>
         )}
 
         {errorMessage && (
-          <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-medium text-rose-700">
-            {errorMessage}
+          <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3.5 space-y-1.5">
+            <div className="flex items-start gap-2 text-xs sm:text-sm font-semibold text-rose-800">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+            {errorSuggestion && (
+              <p className="text-xs text-rose-700 pl-6 leading-relaxed">
+                {errorSuggestion}
+              </p>
+            )}
+            {showManualRedirect && (
+              <div className="pl-6 pt-1 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => router.push("/itinerary?new=1")}
+                  className="text-xs font-semibold text-[#1D4ED8] hover:underline"
+                >
+                  일정 직접 입력 창 열기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFile(null);
+                    textInputRef.current?.focus();
+                  }}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
+                >
+                  아래 입력창에 바로 입력
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -204,16 +299,13 @@ export default function QueryPage() {
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[11px] font-semibold text-slate-500">
                     서울 팩트가드 검증 결과
-                    {isComparison
-                      ? ` (${turn.results.length}곳 비교)`
-                      : ""}
+                    {isComparison ? ` (${turn.results.length}곳 비교)` : ""}
                   </span>
                   <span className="text-[11px] text-slate-400">
                     추측 배제 · 공식 데이터 기반
                   </span>
                 </div>
 
-                {/* PC 2-column side-by-side comparison when 2+ places */}
                 <div
                   className={
                     isComparison
@@ -231,9 +323,27 @@ export default function QueryPage() {
         })}
       </div>
 
-      {/* Unified Input Bar: Fixed above mobile bottom nav / Sticky at bottom on PC */}
-      <div className="fixed bottom-16 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-3.5 py-3 md:static md:mt-auto md:bg-white md:border md:border-slate-200 md:rounded-2xl md:p-4 md:shadow-xs">
+      {/* Unified Input Bar with Drag & Drop (.txt, .pdf, .md only) */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragging(true);
+        }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={handleDrop}
+        className={`fixed bottom-16 inset-x-0 z-30 backdrop-blur border-t px-3.5 py-3 transition-colors md:static md:mt-auto md:border md:rounded-2xl md:p-4 md:shadow-xs ${
+          isDragging
+            ? "bg-blue-50/95 border-[#1D4ED8] md:border-dashed"
+            : "bg-white/95 border-slate-200 md:bg-white"
+        }`}
+      >
         <div className="max-w-4xl mx-auto">
+          {isDragging && (
+            <div className="mb-2.5 rounded-xl border border-dashed border-[#1D4ED8] bg-white/80 px-3 py-2 text-xs font-semibold text-[#1D4ED8]">
+              여기에 일정표 파일(.txt, .pdf, .md)을 놓으면 AI 분석 후 MCP 검증이 준비됩니다.
+            </div>
+          )}
+
           {/* Selected Attachment Preview */}
           {selectedFile && (
             <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
@@ -243,12 +353,12 @@ export default function QueryPage() {
                   {selectedFile.name}
                 </span>
                 <span className="text-[11px] text-[#1D4ED8] shrink-0">
-                  전체 코스 자동 검증
+                  AI 파싱 · MCP 검증
                 </span>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedFile(null)}
+                onClick={() => handleSelectFile(null)}
                 className="p-1 rounded text-slate-500 hover:text-slate-800"
                 aria-label="첨부 파일 제거"
               >
@@ -261,24 +371,22 @@ export default function QueryPage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.txt,.png,.jpg,.jpeg,.webp"
+              accept={ITINERARY_FILE_ACCEPT}
               className="hidden"
-              onChange={(e) => {
-                const picked = e.target.files?.[0] ?? null;
-                setSelectedFile(picked);
-              }}
+              onChange={(e) => handleSelectFile(e.target.files?.[0] ?? null)}
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="w-10 h-10 rounded-xl border border-slate-300 bg-[#F8FAFC] hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0 transition-colors"
-              title="일정표 파일 첨부 (PDF/TXT/이미지)"
+              title="일정표 파일 첨부 (.txt, .pdf, .md)"
               aria-label="일정표 파일 첨부"
             >
               <Paperclip className="w-4 h-4" />
             </button>
 
             <input
+              ref={textInputRef}
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
@@ -300,12 +408,12 @@ export default function QueryPage() {
             </button>
           </form>
 
-          {/* Helper Text */}
+          {/* Exact Helper Text */}
           <p className="mt-2 text-[11px] text-slate-500 px-1">
-            일정표(PDF/TXT/이미지) 첨부 시 전체 코스 자동 검증
+            {ITINERARY_UPLOAD_HELPER_TEXT}
           </p>
 
-          {/* Quick Query Example Chips (Visible on PC, compact horizontal scroll on Mobile) */}
+          {/* Quick Query Example Chips */}
           <div className="mt-2.5 flex items-center gap-2 overflow-x-auto pb-0.5 md:flex-wrap">
             {QUICK_CHIPS.map((chip) => (
               <button

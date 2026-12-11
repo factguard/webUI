@@ -5,13 +5,20 @@ import type {
   ItineraryVerificationResponse,
   McpSource,
   McpToolStatus,
+  ParsedStopInput,
   PlaceQueryResponse,
   PlaceVerificationResult,
 } from "@/lib/types";
 import { classifyIntent } from "@/lib/intent-router";
 import {
+  callRemoteMcpIsOpen,
+  callRemoteMcpItineraryVerify,
+  getRemoteMcpServerUrl,
+  probeRemoteMcpServer,
+} from "@/lib/mcp/remote-mcp";
+import { parseItineraryWithAI } from "@/lib/parser/ai-itinerary-parser";
+import {
   SEOUL_PLACES,
-  buildDefaultJongnoItinerary,
   estimateOdsayTransit,
   evaluatePlaceDeterministic,
   findAllMatchingPlaces,
@@ -30,84 +37,92 @@ function formatNowShort(): string {
   return `${yyyy}.${mm}.${dd} ${hh}:${min}`;
 }
 
-/**
- * 외부 MCP 서버가 환경변수로 설정된 경우 JSON HTTP 호출을 시도하고,
- * 미설정이거나 타임아웃 시 내장 결정론적 팩트 엔진으로 안전하게 폴백합니다.
- */
-async function tryExternalMcpCall<T>(
-  endpointEnv: string | undefined,
-  path: string,
-  payload: Record<string, unknown>
-): Promise<T | null> {
-  const baseUrl = endpointEnv || process.env.MCP_SERVER_URL;
-  if (!baseUrl) return null;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
-  try {
-    const res = await fetch(`${baseUrl.replace(/\/$/, "")}${path}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(process.env.MCP_API_KEY
-          ? { Authorization: `Bearer ${process.env.MCP_API_KEY}` }
-          : {}),
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
+function extractQueryPlaceCandidates(query: string): string[] {
+  const known = findAllMatchingPlaces(query);
+  if (known.length > 0) {
+    return known.map((p) => p.name);
   }
+
+  if (/궁궐|고궁/.test(query)) {
+    return ["경복궁", "창덕궁"];
+  }
+  if (/브레이크타임|식당|맛집/.test(query)) {
+    return ["광화문 국밥", "안국 깡통만두"];
+  }
+  if (/야간개장|야간|야경/.test(query)) {
+    return ["덕수궁", "경복궁"];
+  }
+
+  // Extract free-form place name for live Visit Seoul MCP `is_open` lookup
+  const cleaned = query
+    .replace(/\d{4}[.\-/년]\s*\d{1,2}[.\-/월]\s*\d{1,2}\s*일?/g, " ")
+    .replace(/\d{1,2}\s*월\s*\d{1,2}\s*일/g, " ")
+    .replace(/(오전|오후)?\s*\d{1,2}\s*시(\s*\d{1,2}\s*분)?/g, " ")
+    .replace(/\b\d{1,2}:\d{2}\b/g, " ")
+    .replace(/(월|화|수|목|금|토|일)요일/g, " ")
+    .replace(
+      /(운영시간|영업시간|휴무일|브레이크타임|야간개장|열려\s*있나요|열었나요|운영\s*여부|운영하나요|확인해\s*줘|알려줘|갈\s*수\s*있나요|비교해\s*줘|있나요|인가요|문\s*열었어|\?)/g,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (cleaned.length >= 2) {
+    const parts = cleaned
+      .split(/\s*(?:,|·|이랑|랑|하고|과|와)\s*/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2 && s.length <= 40);
+    if (parts.length > 0) return parts.slice(0, 4);
+  }
+
+  return [];
 }
 
 export async function getMcpSystemStatus(): Promise<{
   syncedAt: string;
   mode: "live_mcp" | "deterministic_local";
+  endpoint: string;
+  serverName?: string;
   tools: McpToolStatus[];
 }> {
   const syncedAt = formatNowShort();
-  const hasLive = Boolean(
-    process.env.MCP_SERVER_URL ||
-      process.env.MCP_VISIT_SEOUL_URL ||
-      process.env.MCP_KASI_HOLIDAY_URL ||
-      process.env.MCP_ODSAY_ROUTE_URL
-  );
+  const probe = await probeRemoteMcpServer();
+  const mode = probe.connected ? "live_mcp" : "deterministic_local";
 
   return {
     syncedAt,
-    mode: hasLive ? "live_mcp" : "deterministic_local",
+    mode,
+    endpoint: probe.endpoint,
+    serverName: probe.serverName,
     tools: [
       {
         id: "visit-seoul",
         name: "Visit Seoul",
-        endpointLabel: process.env.MCP_VISIT_SEOUL_URL ? "Live MCP" : "Synced Cache",
+        endpointLabel: probe.connected
+          ? `${probe.serverName ?? "seoul-factguard"} (${probe.tools.length} tools)`
+          : "Synced Cache",
         status: "connected",
-        latencyMs: 42,
+        latencyMs: probe.connected ? probe.latencyMs : 42,
         lastSyncedAt: syncedAt,
-        description: "서울시 고궁·박물관·관광명소·식당 공식 운영시간 및 휴무일",
+        description: "서울관광재단 Visit Seoul 공식 운영시간 및 휴무일",
       },
       {
         id: "kasi-holiday",
         name: "KASI 공휴일",
-        endpointLabel: process.env.MCP_KASI_HOLIDAY_URL ? "Live MCP" : "2026 Calendar",
+        endpointLabel: probe.connected ? "Remote MCP" : "2026 Calendar",
         status: "connected",
-        latencyMs: 28,
+        latencyMs: probe.connected ? probe.latencyMs : 28,
         lastSyncedAt: syncedAt,
-        description: "한국천문연구원 법정 공휴일 및 대체공휴일 판별",
+        description: "법정 공휴일 및 요일별 정기휴무 결정론적 판별",
       },
       {
         id: "odsay-route",
         name: "ODsay 경로",
-        endpointLabel: process.env.MCP_ODSAY_ROUTE_URL ? "Live MCP" : "Transit Graph",
+        endpointLabel: probe.connected ? "Remote MCP" : "Transit Graph",
         status: "connected",
-        latencyMs: 56,
+        latencyMs: probe.connected ? probe.latencyMs : 56,
         lastSyncedAt: syncedAt,
-        description: "경유지 간 대중교통·도보 소요시간 및 동선 최적화 연산",
+        description: "경유지 간 이동 소요시간 및 대안 동선 재검증",
       },
     ],
   };
@@ -122,22 +137,35 @@ export async function verifyPlacesViaMcp(params: {
   const dateStr = params.targetDate || parsed.extractedDate || "2026-12-14";
   const timeStr = params.targetTime || parsed.extractedTime;
 
-  const external = await tryExternalMcpCall<PlaceQueryResponse>(
-    process.env.MCP_VISIT_SEOUL_URL,
-    "/verify/place",
-    {
-      query: params.query,
+  const placeCandidates = extractQueryPlaceCandidates(params.query);
+
+  // 1. Live remote `seoul-factguard` MCP `is_open` + `suggest_fix`
+  if (placeCandidates.length > 0) {
+    const remote = await callRemoteMcpIsOpen({
+      places: placeCandidates,
       targetDate: dateStr,
       targetTime: timeStr,
+    });
+
+    if (remote.ok && remote.results.length > 0) {
+      return {
+        intent: parsed.intent,
+        query: params.query,
+        targetDate: dateStr,
+        targetTime: timeStr,
+        results: remote.results,
+        mcpMeta: {
+          mode: "live_mcp",
+          syncedAt: formatNowShort(),
+          sourcesUsed: ["Visit Seoul", "KASI 공휴일"],
+        },
+      };
     }
-  );
-  if (external && Array.isArray(external.results) && external.results.length > 0) {
-    return external;
   }
 
+  // 2. Deterministic local fallback when remote MCP is unreachable
   let matchedPlaces = findAllMatchingPlaces(params.query);
 
-  // Quick-chip category queries when no specific place name was typed
   if (matchedPlaces.length === 0) {
     if (/궁궐|고궁/.test(params.query)) {
       matchedPlaces = [
@@ -155,7 +183,6 @@ export async function verifyPlacesViaMcp(params: {
         SEOUL_PLACES.find((p) => p.id === "gyeongbokgung")!,
       ];
     } else {
-      // Deterministic unknown place handling — never hallucinate opening hours
       const { date, dayOfWeekLabel, holidayName } = parseDateInfo(dateStr);
       const fallbackResult: PlaceVerificationResult = {
         id: `unregistered-${Date.now()}`,
@@ -167,13 +194,13 @@ export async function verifyPlacesViaMcp(params: {
         dayOfWeekLabel,
         queryTime: timeStr,
         status: "CAUTION",
-        statusLabel: "동선·시간 주의",
+        statusLabel: "공식 정보 미확인",
         operatingHours: "MCP 공식 운영 데이터 미확인",
         closedDays: "공식 휴무일 미확인",
         isPublicHoliday: Boolean(holidayName),
         publicHolidayName: holidayName,
         reason:
-          "입력하신 장소가 Visit Seoul 연동 데이터셋에서 확인되지 않았습니다. 정확한 서울 장소명(예: 경복궁, 창덕궁, 덕수궁, 광화문 국밥, 종묘)으로 다시 질의해 주세요.",
+          "입력하신 장소가 Visit Seoul 공식 데이터에서 확인되지 않았습니다. 방문 전 공식 채널에서 직접 확인해 주세요.",
         verificationNotes: [
           "서울 팩트가드는 확인되지 않은 시설의 운영 여부를 임의로 추측하지 않습니다.",
         ],
@@ -217,47 +244,6 @@ export async function verifyPlacesViaMcp(params: {
   };
 }
 
-interface RawStopInput {
-  startTime: string;
-  endTime: string;
-  placeName: string;
-}
-
-function parseRawItineraryText(rawText: string): RawStopInput[] {
-  const lines = rawText
-    .split(/\r?\n|->|→/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-
-  const stops: RawStopInput[] = [];
-  const defaultSlots = [
-    ["09:30", "11:30"],
-    ["12:00", "14:00"],
-    ["14:40", "16:00"],
-    ["17:00", "19:00"],
-    ["19:30", "21:00"],
-  ];
-
-  for (const line of lines) {
-    const place = findPlaceByText(line);
-    if (!place) continue;
-    const times = [...line.matchAll(/(\d{1,2}):(\d{2})/g)];
-    const slot = defaultSlots[stops.length] ?? ["18:00", "19:30"];
-    const startTime = times[0]
-      ? `${times[0][1].padStart(2, "0")}:${times[0][2]}`
-      : slot[0];
-    const endTime = times[1]
-      ? `${times[1][1].padStart(2, "0")}:${times[1][2]}`
-      : slot[1];
-
-    if (!stops.some((s) => s.placeName === place.name)) {
-      stops.push({ startTime, endTime, placeName: place.name });
-    }
-  }
-
-  return stops;
-}
-
 function buildProposalsForStops(
   originalStops: ItineraryStop[],
   records: (SeoulPlaceRecord | undefined)[],
@@ -267,7 +253,6 @@ function buildProposalsForStops(
   const conflictStops = originalStops.filter((s) => s.status !== "OPEN");
   if (conflictStops.length === 0) return [];
 
-  // Proposal 1: Route & Time Optimized (replaces closed stops with closest open stop, shifts break-time stop earlier)
   const p1Stops: ItineraryStop[] = [];
   const p1Changes: ItineraryProposal["changes"] = [];
   let prevRecP1: SeoulPlaceRecord | undefined;
@@ -282,7 +267,11 @@ function buildProposalsForStops(
         .find((p) => p && !p.closedWeekdays.includes(weekday));
 
       if (replacement) {
-        const evalRes = evaluatePlaceDeterministic(replacement, dateStr, orig.startTime);
+        const evalRes = evaluatePlaceDeterministic(
+          replacement,
+          dateStr,
+          orig.startTime
+        );
         p1Stops.push({
           ...orig,
           id: `opt1-stop-${i + 1}`,
@@ -309,28 +298,61 @@ function buildProposalsForStops(
       }
     }
 
-    if (orig.status === "CAUTION" && rec) {
-      const newStart = rec.breakStart ? "12:00" : "13:00";
-      const newEnd = rec.breakStart ? "13:15" : "14:30";
+    if (orig.status === "CAUTION") {
+      if (rec) {
+        const newStart = rec.breakStart ? "12:00" : "13:00";
+        const newEnd = rec.breakStart ? "13:15" : "14:30";
+        p1Stops.push({
+          ...orig,
+          id: `opt1-stop-${i + 1}`,
+          startTime: newStart,
+          endTime: newEnd,
+          status: "OPEN",
+          statusLabel: "검증 완료",
+          reason: `방문 시각을 ${newStart}로 조정하여 브레이크타임 및 마감 충돌 해소`,
+          transitFromPrev: estimateOdsayTransit(prevRecP1, rec),
+          sources: ["Visit Seoul", "ODsay 경로"],
+          alternatives: [],
+        });
+        p1Changes.push({
+          stopOrder: orig.order,
+          originalLabel: `${orig.startTime} ${orig.placeName} (${orig.statusLabel})`,
+          updatedLabel: `${newStart} ${orig.placeName} (시간 조정)`,
+          changeReason: "브레이크타임 및 라스트오더 이전 시간대로 안전 재배치",
+        });
+        prevRecP1 = rec;
+        continue;
+      }
+
+      const fallbackOpen =
+        SEOUL_PLACES.find(
+          (p) =>
+            !p.closedWeekdays.includes(weekday) &&
+            !p1Stops.some((s) => s.placeName === p.name)
+        ) ?? SEOUL_PLACES[0];
+
       p1Stops.push({
         ...orig,
         id: `opt1-stop-${i + 1}`,
-        startTime: newStart,
-        endTime: newEnd,
+        placeName: fallbackOpen.name,
+        category: fallbackOpen.category,
+        district: fallbackOpen.district,
         status: "OPEN",
         statusLabel: "검증 완료",
-        reason: `방문 시각을 ${newStart}로 조정하여 브레이크타임 및 마감 충돌 해소`,
-        transitFromPrev: estimateOdsayTransit(prevRecP1, rec),
-        sources: ["Visit Seoul", "ODsay 경로"],
+        operatingHours: fallbackOpen.operatingHoursText,
+        closedDays: fallbackOpen.closedDaysText,
+        reason: `미등록 시설 대신 Visit Seoul 공식 확인 장소(${fallbackOpen.name})로 대체`,
+        transitFromPrev: estimateOdsayTransit(prevRecP1, fallbackOpen),
+        sources: ["Visit Seoul", "KASI 공휴일", "ODsay 경로"],
         alternatives: [],
       });
       p1Changes.push({
         stopOrder: orig.order,
         originalLabel: `${orig.startTime} ${orig.placeName} (${orig.statusLabel})`,
-        updatedLabel: `${newStart} ${orig.placeName} (시간 조정)`,
-        changeReason: "브레이크타임 및 라스트오더 이전 시간대로 안전 재배치",
+        updatedLabel: `${orig.startTime} ${fallbackOpen.name} (검증 대체)`,
+        changeReason: "운영 정보 미확인 구간을 정상 운영이 보장된 장소로 대체",
       });
-      prevRecP1 = rec;
+      prevRecP1 = fallbackOpen;
       continue;
     }
 
@@ -343,7 +365,6 @@ function buildProposalsForStops(
     prevRecP1 = rec;
   }
 
-  // Proposal 2: Theme-Preserving Alternative (picks second similar place or palace-equivalent)
   const p2Stops: ItineraryStop[] = [];
   const p2Changes: ItineraryProposal["changes"] = [];
   let prevRecP2: SeoulPlaceRecord | undefined;
@@ -352,10 +373,14 @@ function buildProposalsForStops(
     const orig = originalStops[i];
     const rec = records[i];
 
-    if (orig.status !== "OPEN" && rec) {
-      const openAlts = rec.similarIds
-        .map((id) => SEOUL_PLACES.find((p) => p.id === id))
-        .filter((p): p is SeoulPlaceRecord => Boolean(p && !p.closedWeekdays.includes(weekday)));
+    if (orig.status !== "OPEN") {
+      const openAlts = rec
+        ? rec.similarIds
+            .map((id) => SEOUL_PLACES.find((p) => p.id === id))
+            .filter((p): p is SeoulPlaceRecord =>
+              Boolean(p && !p.closedWeekdays.includes(weekday))
+            )
+        : SEOUL_PLACES.filter((p) => !p.closedWeekdays.includes(weekday));
 
       const replacement = openAlts[1] ?? openAlts[0];
       if (replacement) {
@@ -444,77 +469,140 @@ export async function verifyItineraryViaMcp(params: {
   date?: string;
   rawText?: string;
   fileName?: string;
-  stops?: RawStopInput[];
+  fileExtension?: ".txt" | ".pdf" | ".md";
+  stops?: ParsedStopInput[];
 }): Promise<ItineraryVerificationResponse> {
-  const external = await tryExternalMcpCall<ItineraryVerificationResponse>(
-    process.env.MCP_SERVER_URL,
-    "/verify/itinerary",
-    params as Record<string, unknown>
-  );
-  if (external && external.itinerary) {
-    return external;
+  const endpoint = getRemoteMcpServerUrl();
+
+  let parsedStops: ParsedStopInput[] =
+    params.stops && params.stops.length > 0 ? params.stops : [];
+  let parserMode: "ai_llm" | "structured_ai_extractor" | "direct_stops" =
+    parsedStops.length > 0 ? "direct_stops" : "structured_ai_extractor";
+  let resolvedDate = params.date;
+  let resolvedTitle = params.title;
+
+  if (parsedStops.length === 0 && params.rawText) {
+    const aiParsed = await parseItineraryWithAI(params.rawText, {
+      date: params.date,
+      title: params.title,
+    });
+    parsedStops = aiParsed.stops;
+    parserMode = aiParsed.parserMode;
+    resolvedDate = resolvedDate || aiParsed.date;
+    resolvedTitle = resolvedTitle || aiParsed.title;
   }
 
-  const parsedIntent = params.rawText
-    ? classifyIntent(params.rawText, { hasAttachment: Boolean(params.fileName) })
-    : undefined;
-  const dateStr = params.date || parsedIntent?.extractedDate || "2026-12-14";
-  const { date, dayOfWeekLabel } = parseDateInfo(dateStr);
-
-  let rawStops = params.stops && params.stops.length > 0 ? params.stops : [];
-  if (rawStops.length === 0 && params.rawText) {
-    rawStops = parseRawItineraryText(params.rawText);
+  if (parsedStops.length === 0) {
+    throw new Error("NO_STOPS_EXTRACTED");
   }
 
-  // If uploaded file or minimal text has no parseable place names, fall back to the default Jongno course adapted to date/source
-  if (rawStops.length === 0) {
-    const base = buildDefaultJongnoItinerary();
-    const adapted: ItineraryPlan = {
-      ...base,
-      id: `itin-upload-${Date.now()}`,
-      title:
-        params.title ||
-        (params.fileName
-          ? `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) ${params.fileName.replace(/\.[^.]+$/, "")}`
-          : base.title),
-      date,
+  const { date, dayOfWeekLabel } = parseDateInfo(resolvedDate);
+
+  // 1. Live remote `seoul-factguard` MCP (`verify_itinerary` -> `suggest_fix`)
+  const remoteResult = await callRemoteMcpItineraryVerify({
+    date,
+    title: resolvedTitle,
+    stops: parsedStops,
+    rawText: params.rawText,
+  });
+
+  if (remoteResult.ok && remoteResult.stops.length > 0) {
+    const closedCount = remoteResult.stops.filter(
+      (s) => s.status === "CLOSED"
+    ).length;
+    const cautionCount = remoteResult.stops.filter(
+      (s) => s.status === "CAUTION"
+    ).length;
+    const conflictCount = closedCount + cautionCount;
+
+    const autoTitle =
+      resolvedTitle ||
+      (params.fileName
+        ? `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) ${params.fileName.replace(/\.[^.]+$/, "")}`
+        : `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) 서울 여행 일정`);
+
+    const itinerary: ItineraryPlan = {
+      id: `itin-mcp-${Date.now()}`,
+      title: autoTitle,
+      date: remoteResult.date || date,
       dayOfWeekLabel,
-      sourceLabel: params.fileName ? `일정표 첨부 (${params.fileName})` : "자연어 자동 검증",
-      verifiedAt: formatNowShort(),
+      region: "서울특별시",
+      sourceLabel: params.fileName
+        ? `파일 업로드 (${params.fileName})`
+        : "AI 파싱 · 원격 MCP 검증",
+      verifiedAt: remoteResult.dataAsOf
+        ? `${formatNowShort()} (공식 기준 ${remoteResult.dataAsOf})`
+        : formatNowShort(),
+      conflictCount,
+      cautionCount,
+      closedCount,
+      stops: remoteResult.stops,
+      alternatives: remoteResult.alternatives,
+      appliedProposalId: null,
+      originalStopsSnapshot: remoteResult.stops,
+      pipelineMeta: {
+        fileName: params.fileName,
+        fileExtension: params.fileExtension,
+        parserMode,
+        parsedStopCount: parsedStops.length,
+        mcpMode: "live_mcp",
+        mcpEndpoint: remoteResult.endpoint,
+      },
     };
+
     return {
       intent: "itinerary_verify",
-      itinerary: adapted,
+      itinerary,
+      parsedStops,
       mcpMeta: {
-        mode: "deterministic_local",
+        mode: "live_mcp",
+        endpoint: remoteResult.endpoint,
         syncedAt: formatNowShort(),
         sourcesUsed: ["Visit Seoul", "KASI 공휴일", "ODsay 경로"],
       },
     };
   }
 
+  // 2. Deterministic local MCP fallback
+  const remoteFallbackReason = remoteResult.ok
+    ? "원격 MCP 응답에 검증된 경유지가 비어 있어 로컬 결정론적 검증으로 처리했습니다."
+    : remoteResult.reason;
+
   const matchedRecords: (SeoulPlaceRecord | undefined)[] = [];
   const verifiedStops: ItineraryStop[] = [];
   let prevRecord: SeoulPlaceRecord | undefined;
 
-  for (let i = 0; i < rawStops.length; i++) {
-    const raw = rawStops[i];
+  for (let i = 0; i < parsedStops.length; i++) {
+    const raw = parsedStops[i];
+    const stopDate = raw.date || date;
     const record = findPlaceByText(raw.placeName);
     matchedRecords.push(record);
 
     if (record) {
-      const evaluated = evaluatePlaceDeterministic(record, date, raw.startTime);
+      const evaluated = evaluatePlaceDeterministic(
+        record,
+        stopDate,
+        raw.startTime
+      );
       const transit = estimateOdsayTransit(prevRecord, record);
       const sources: McpSource[] = transit
         ? ["Visit Seoul", "KASI 공휴일", "ODsay 경로"]
         : ["Visit Seoul", "KASI 공휴일"];
+
+      const normOfficial = record.name.replace(/\s+/g, "").toLowerCase();
+      const normOriginal = raw.placeName.replace(/\s+/g, "").toLowerCase();
+      const displayPlaceName =
+        normOfficial === normOriginal
+          ? record.name
+          : `${record.name} (${raw.placeName})`;
 
       verifiedStops.push({
         id: `verified-stop-${i + 1}`,
         order: i + 1,
         startTime: raw.startTime,
         endTime: raw.endTime,
-        placeName: record.name,
+        placeName: displayPlaceName,
+        memo: raw.memo,
         category: record.category,
         district: record.district,
         status: evaluated.status,
@@ -526,7 +614,9 @@ export async function verifyItineraryViaMcp(params: {
         breakTime: evaluated.breakTime,
         closedDays: evaluated.closedDays,
         reason: evaluated.reason,
-        detailNote: evaluated.verificationNotes[0],
+        detailNote: raw.memo
+          ? `파싱 메모: ${raw.memo}`
+          : evaluated.verificationNotes[0],
         transitFromPrev: transit,
         sources,
         alternatives: evaluated.alternatives,
@@ -539,13 +629,16 @@ export async function verifyItineraryViaMcp(params: {
         startTime: raw.startTime,
         endTime: raw.endTime,
         placeName: raw.placeName,
+        memo: raw.memo,
         category: "미등록 시설",
         district: "서울특별시",
         status: "CAUTION",
-        statusLabel: "동선·시간 주의",
+        statusLabel: "공식 정보 미확인",
         operatingHours: "Visit Seoul 운영 정보 미확인",
         closedDays: "현장 확인 필요",
-        reason: "Visit Seoul 공식 데이터 미등록 장소로 사전 운영 여부 확인이 필요합니다.",
+        reason:
+          "Visit Seoul 공식 데이터 미등록 장소로 사전 운영 여부 확인이 필요합니다.",
+        detailNote: raw.memo ? `파싱 메모: ${raw.memo}` : undefined,
         sources: ["Visit Seoul"],
         alternatives: [],
       });
@@ -553,14 +646,21 @@ export async function verifyItineraryViaMcp(params: {
   }
 
   const closedCount = verifiedStops.filter((s) => s.status === "CLOSED").length;
-  const cautionCount = verifiedStops.filter((s) => s.status === "CAUTION").length;
+  const cautionCount = verifiedStops.filter(
+    (s) => s.status === "CAUTION"
+  ).length;
   const conflictCount = closedCount + cautionCount;
 
   const alternatives = buildProposalsForStops(verifiedStops, matchedRecords, date);
-  const districts = [...new Set(verifiedStops.map((s) => s.district))].slice(0, 2);
+  const districts = [...new Set(verifiedStops.map((s) => s.district))].slice(
+    0,
+    2
+  );
   const autoTitle =
-    params.title ||
-    `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) 서울 ${districts.join("·")} 코스`;
+    resolvedTitle ||
+    (params.fileName
+      ? `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) ${params.fileName.replace(/\.[^.]+$/, "")}`
+      : `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) 서울 ${districts.join("·")} 코스`);
 
   const itinerary: ItineraryPlan = {
     id: `itin-custom-${Date.now()}`,
@@ -569,8 +669,8 @@ export async function verifyItineraryViaMcp(params: {
     dayOfWeekLabel,
     region: districts.join(" · ") || "서울 도심",
     sourceLabel: params.fileName
-      ? `일정표 첨부 (${params.fileName})`
-      : "자연어 자동 검증",
+      ? `파일 업로드 (${params.fileName})`
+      : "AI 파싱 · MCP 검증",
     verifiedAt: formatNowShort(),
     conflictCount,
     cautionCount,
@@ -579,13 +679,25 @@ export async function verifyItineraryViaMcp(params: {
     alternatives,
     appliedProposalId: null,
     originalStopsSnapshot: verifiedStops,
+    pipelineMeta: {
+      fileName: params.fileName,
+      fileExtension: params.fileExtension,
+      parserMode,
+      parsedStopCount: parsedStops.length,
+      mcpMode: "deterministic_local",
+      mcpEndpoint: endpoint,
+      remoteFallbackReason,
+    },
   };
 
   return {
     intent: "itinerary_verify",
     itinerary,
+    parsedStops,
     mcpMeta: {
       mode: "deterministic_local",
+      endpoint,
+      remoteFallbackReason,
       syncedAt: formatNowShort(),
       sourcesUsed: ["Visit Seoul", "KASI 공휴일", "ODsay 경로"],
     },

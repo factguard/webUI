@@ -138,13 +138,15 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
         if (!proposal) return plan;
 
         const snapshot = plan.originalStopsSnapshot ?? plan.stops;
+        const closedCount = proposal.stops.filter((s) => s.status === "CLOSED").length;
+        const cautionCount = proposal.stops.filter((s) => s.status === "CAUTION").length;
         return {
           ...plan,
           originalStopsSnapshot: snapshot,
           stops: proposal.stops,
-          conflictCount: 0,
-          cautionCount: 0,
-          closedCount: 0,
+          conflictCount: closedCount + cautionCount,
+          cautionCount,
+          closedCount,
           appliedProposalId: proposal.id,
         };
       })
