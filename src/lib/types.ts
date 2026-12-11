@@ -47,12 +47,20 @@ export interface PlaceVerificationResult {
   alternatives: AlternativePlace[];
 }
 
+export interface AiGroundedAnswer {
+  summary: string;
+  model: string;
+  groundedSources: McpSource[];
+  generatedAt: string;
+}
+
 export interface PlaceQueryResponse {
   intent: IntentType;
   query: string;
   targetDate: string;
   targetTime?: string;
   results: PlaceVerificationResult[];
+  aiAnswer?: AiGroundedAnswer;
   mcpMeta: {
     mode: "live_mcp" | "deterministic_local";
     syncedAt: string;
@@ -108,6 +116,9 @@ export interface ItineraryProposal {
   conflictsResolved: number;
   changes: ProposalChangeItem[];
   stops: ItineraryStop[];
+  generatedBy?: "mcp" | "ai_mcp";
+  model?: string;
+  mcpVerified?: boolean;
 }
 
 export interface ItineraryPlan {
@@ -170,6 +181,7 @@ export interface QueryConversationItem {
   targetDate: string;
   targetTime?: string;
   results: PlaceVerificationResult[];
+  aiAnswer?: AiGroundedAnswer;
 }
 
 export interface McpToolStatus {

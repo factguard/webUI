@@ -10,12 +10,19 @@ import type {
   PlaceVerificationResult,
 } from "@/lib/types";
 import { classifyIntent } from "@/lib/intent-router";
+import { formatKstNowShort, getKstTodayDateString } from "@/lib/kst-time";
 import {
   callRemoteMcpIsOpen,
   callRemoteMcpItineraryVerify,
   getRemoteMcpServerUrl,
   probeRemoteMcpServer,
+  verifyStopsViaRemoteMcpOnly,
 } from "@/lib/mcp/remote-mcp";
+import {
+  extractPlaceCandidatesWithOpenAI,
+  generateAiItineraryProposalDrafts,
+  generateGroundedPlaceAnswer,
+} from "@/lib/ai/openai-advisor";
 import { parseItineraryWithAI } from "@/lib/parser/ai-itinerary-parser";
 import {
   SEOUL_PLACES,
@@ -28,13 +35,7 @@ import {
 } from "@/lib/mcp/seoul-facts";
 
 function formatNowShort(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const dd = String(now.getDate()).padStart(2, "0");
-  const hh = String(now.getHours()).padStart(2, "0");
-  const min = String(now.getMinutes()).padStart(2, "0");
-  return `${yyyy}.${mm}.${dd} ${hh}:${min}`;
+  return formatKstNowShort();
 }
 
 function extractQueryPlaceCandidates(query: string): string[] {
@@ -134,10 +135,19 @@ export async function verifyPlacesViaMcp(params: {
   targetTime?: string;
 }): Promise<PlaceQueryResponse> {
   const parsed = classifyIntent(params.query);
-  const dateStr = params.targetDate || parsed.extractedDate || "2026-12-14";
+  const dateStr =
+    params.targetDate || parsed.extractedDate || getKstTodayDateString();
   const timeStr = params.targetTime || parsed.extractedTime;
 
-  const placeCandidates = extractQueryPlaceCandidates(params.query);
+  let placeCandidates = extractQueryPlaceCandidates(params.query);
+
+  // If deterministic regex didn't extract explicit place names, let OpenAI suggest Seoul places for MCP verification
+  if (placeCandidates.length === 0) {
+    placeCandidates = await extractPlaceCandidatesWithOpenAI(
+      params.query,
+      SEOUL_PLACES
+    );
+  }
 
   // 1. Live remote `seoul-factguard` MCP `is_open` + `suggest_fix`
   if (placeCandidates.length > 0) {
@@ -148,12 +158,21 @@ export async function verifyPlacesViaMcp(params: {
     });
 
     if (remote.ok && remote.results.length > 0) {
+      const aiAnswer = await generateGroundedPlaceAnswer({
+        query: params.query,
+        targetDate: dateStr,
+        targetTime: timeStr,
+        results: remote.results,
+        mcpMode: "live_mcp",
+      });
+
       return {
         intent: parsed.intent,
         query: params.query,
         targetDate: dateStr,
         targetTime: timeStr,
         results: remote.results,
+        aiAnswer,
         mcpMeta: {
           mode: "live_mcp",
           syncedAt: formatNowShort(),
@@ -165,6 +184,15 @@ export async function verifyPlacesViaMcp(params: {
 
   // 2. Deterministic local fallback when remote MCP is unreachable
   let matchedPlaces = findAllMatchingPlaces(params.query);
+
+  if (matchedPlaces.length === 0 && placeCandidates.length > 0) {
+    matchedPlaces = placeCandidates
+      .map((name) => findPlaceByText(name))
+      .filter((p): p is SeoulPlaceRecord => Boolean(p))
+      .filter(
+        (place, idx, arr) => arr.findIndex((x) => x.id === place.id) === idx
+      );
+  }
 
   if (matchedPlaces.length === 0) {
     if (/궁궐|고궁/.test(params.query)) {
@@ -208,12 +236,21 @@ export async function verifyPlacesViaMcp(params: {
         alternatives: [],
       };
 
+      const aiAnswer = await generateGroundedPlaceAnswer({
+        query: params.query,
+        targetDate: date,
+        targetTime: timeStr,
+        results: [fallbackResult],
+        mcpMode: "deterministic_local",
+      });
+
       return {
         intent: parsed.intent,
         query: params.query,
         targetDate: date,
         targetTime: timeStr,
         results: [fallbackResult],
+        aiAnswer,
         mcpMeta: {
           mode: "deterministic_local",
           syncedAt: formatNowShort(),
@@ -230,12 +267,21 @@ export async function verifyPlacesViaMcp(params: {
     })
   );
 
+  const aiAnswer = await generateGroundedPlaceAnswer({
+    query: params.query,
+    targetDate: dateStr,
+    targetTime: timeStr,
+    results,
+    mcpMode: "deterministic_local",
+  });
+
   return {
     intent: parsed.intent,
     query: params.query,
     targetDate: dateStr,
     targetTime: timeStr,
     results,
+    aiAnswer,
     mcpMeta: {
       mode: "deterministic_local",
       syncedAt: formatNowShort(),
@@ -446,6 +492,8 @@ function buildProposalsForStops(
       conflictsResolved: conflictStops.length,
       changes: p1Changes,
       stops: p1Stops,
+      generatedBy: "mcp",
+      mcpVerified: true,
     },
     {
       id: `prop-theme-${Date.now()}`,
@@ -460,8 +508,280 @@ function buildProposalsForStops(
       conflictsResolved: conflictStops.length,
       changes: p2Changes,
       stops: p2Stops,
+      generatedBy: "mcp",
+      mcpVerified: true,
     },
   ];
+}
+
+function verifyParsedStopsDeterministic(
+  stops: ParsedStopInput[],
+  fallbackDate: string,
+  idPrefix: string
+): ItineraryStop[] {
+  const verified: ItineraryStop[] = [];
+  let prevRecord: SeoulPlaceRecord | undefined;
+
+  for (let i = 0; i < stops.length; i++) {
+    const raw = stops[i];
+    const stopDate = raw.date || fallbackDate;
+    const record = findPlaceByText(raw.placeName);
+
+    if (record) {
+      const evaluated = evaluatePlaceDeterministic(
+        record,
+        stopDate,
+        raw.startTime
+      );
+      const transit = estimateOdsayTransit(prevRecord, record);
+      const sources: McpSource[] = transit
+        ? ["Visit Seoul", "KASI 공휴일", "ODsay 경로"]
+        : ["Visit Seoul", "KASI 공휴일"];
+
+      verified.push({
+        id: `${idPrefix}-stop-${i + 1}`,
+        order: i + 1,
+        startTime: raw.startTime,
+        endTime: raw.endTime,
+        placeName: record.name,
+        memo: raw.memo,
+        category: record.category,
+        district: record.district,
+        status: evaluated.status,
+        statusLabel:
+          evaluated.status === "OPEN" ? "검증 완료" : evaluated.statusLabel,
+        operatingHours: evaluated.operatingHours,
+        breakTime: evaluated.breakTime,
+        closedDays: evaluated.closedDays,
+        reason: evaluated.reason,
+        detailNote: raw.memo ? `파싱 메모: ${raw.memo}` : evaluated.verificationNotes[0],
+        transitFromPrev: transit,
+        sources,
+        alternatives: evaluated.alternatives,
+      });
+      prevRecord = record;
+    } else {
+      verified.push({
+        id: `${idPrefix}-stop-${i + 1}`,
+        order: i + 1,
+        startTime: raw.startTime,
+        endTime: raw.endTime,
+        placeName: raw.placeName,
+        memo: raw.memo,
+        category: "서울 방문지",
+        district: "서울특별시",
+        status: "CAUTION",
+        statusLabel: "공식 정보 미확인",
+        operatingHours: "Visit Seoul 운영 정보 미확인",
+        closedDays: "현장 확인 필요",
+        reason: "Visit Seoul 공식 데이터에서 확인되지 않아 사전 확인이 필요합니다.",
+        detailNote: raw.memo ? `파싱 메모: ${raw.memo}` : undefined,
+        sources: ["Visit Seoul"],
+        alternatives: [],
+      });
+    }
+  }
+
+  return verified;
+}
+
+function buildProposalDiffs(
+  originalStops: ItineraryStop[],
+  proposedStops: ItineraryStop[],
+  fallbackReason: string
+): ItineraryProposal["changes"] {
+  const changes: ItineraryProposal["changes"] = [];
+  const maxLen = Math.max(originalStops.length, proposedStops.length);
+
+  for (let i = 0; i < maxLen; i++) {
+    const orig = originalStops[i];
+    const next = proposedStops[i];
+
+    if (orig && next) {
+      if (
+        orig.placeName !== next.placeName ||
+        orig.startTime !== next.startTime ||
+        orig.status !== next.status
+      ) {
+        changes.push({
+          stopOrder: orig.order,
+          originalLabel: `${orig.startTime} ${orig.placeName} (${orig.statusLabel})`,
+          updatedLabel: `${next.startTime} ${next.placeName} (${next.statusLabel})`,
+          changeReason: next.reason || fallbackReason,
+        });
+      }
+    } else if (!orig && next) {
+      changes.push({
+        stopOrder: i + 1,
+        originalLabel: "신규 경유지 추가",
+        updatedLabel: `${next.startTime} ${next.placeName} (${next.statusLabel})`,
+        changeReason: fallbackReason,
+      });
+    }
+  }
+
+  if (changes.length === 0 && proposedStops.length > 0) {
+    changes.push({
+      stopOrder: 1,
+      originalLabel: `${originalStops[0]?.startTime ?? ""} ${originalStops[0]?.placeName ?? "기존 일정"}`,
+      updatedLabel: `${proposedStops[0].startTime} ${proposedStops[0].placeName} 외 ${proposedStops.length}곳`,
+      changeReason: fallbackReason,
+    });
+  }
+
+  return changes;
+}
+
+function getProposalSignature(stops: ItineraryStop[]): string {
+  return stops
+    .map(
+      (s) =>
+        `${s.startTime}|${s.placeName.replace(/\s+/g, "").toLowerCase()}`
+    )
+    .join("=>");
+}
+
+/**
+ * MCP 검증 결과와 OpenAI(`gpt-6-luna`)를 결합해 여러 전략의 수정 추천안을 생성하고,
+ * 모든 AI 추천안을 MCP로 교차 검증(re-verify)하여 신뢰할 수 있는 다중 추천 목록을 반환합니다.
+ */
+async function enhanceProposalsWithAiAndMcp(params: {
+  date: string;
+  dayOfWeekLabel: string;
+  originalStops: ItineraryStop[];
+  baseProposals: ItineraryProposal[];
+  preferRemoteMcp: boolean;
+}): Promise<ItineraryProposal[]> {
+  const origConflictCount = params.originalStops.filter(
+    (s) => s.status !== "OPEN"
+  ).length;
+  if (origConflictCount === 0) {
+    return params.baseProposals;
+  }
+
+  const aiDraftRes = await generateAiItineraryProposalDrafts({
+    date: params.date,
+    dayOfWeekLabel: params.dayOfWeekLabel,
+    originalStops: params.originalStops,
+    existingProposals: params.baseProposals,
+    catalogPlaces: SEOUL_PLACES,
+    desiredCount: 3,
+  });
+
+  if (!aiDraftRes || aiDraftRes.drafts.length === 0) {
+    return params.baseProposals;
+  }
+
+  const origClosed = params.originalStops.filter(
+    (s) => s.status === "CLOSED"
+  ).length;
+  const origTransit = params.originalStops.reduce(
+    (sum, s) => sum + (s.transitFromPrev?.durationMinutes ?? 0),
+    0
+  );
+
+  // Cross-verify every AI draft via MCP in parallel
+  const verifiedAiProposals = await Promise.all(
+    aiDraftRes.drafts.map(async (draft, idx): Promise<ItineraryProposal | null> => {
+      const idPrefix = `ai-mcp-${Date.now()}-${idx + 1}`;
+      let verifiedStops: ItineraryStop[] | null = null;
+
+      if (params.preferRemoteMcp) {
+        const remoteCheck = await verifyStopsViaRemoteMcpOnly({
+          date: params.date,
+          stops: draft.stops,
+          idPrefix,
+        });
+        if (remoteCheck.ok && remoteCheck.stops.length > 0) {
+          verifiedStops = remoteCheck.stops;
+        }
+      }
+
+      if (!verifiedStops) {
+        verifiedStops = verifyParsedStopsDeterministic(
+          draft.stops,
+          params.date,
+          idPrefix
+        );
+      }
+
+      const newClosed = verifiedStops.filter((s) => s.status === "CLOSED").length;
+      const newConflicts = verifiedStops.filter((s) => s.status !== "OPEN").length;
+
+      // Reject AI drafts that introduce more closed conflicts than original
+      if (newClosed > origClosed) {
+        return null;
+      }
+
+      const newTransit = verifiedStops.reduce(
+        (sum, s) => sum + (s.transitFromPrev?.durationMinutes ?? 0),
+        0
+      );
+
+      const changes = buildProposalDiffs(
+        params.originalStops,
+        verifiedStops,
+        draft.why
+      );
+
+      return {
+        id: `ai-proposal-${Date.now()}-${idx + 1}`,
+        code: `추천 ${idx + 1}`,
+        badgeLabel: `추천 ${idx + 1} · ${draft.badgeTitle}`,
+        title: draft.title,
+        strategyTag: draft.strategyTag,
+        summary: draft.summary,
+        totalTransitMinutes: newTransit,
+        transitDeltaMinutes: origTransit > 0 ? newTransit - origTransit : 0,
+        conflictsResolved: Math.max(0, origConflictCount - newConflicts),
+        changes,
+        stops: verifiedStops,
+        generatedBy: "ai_mcp",
+        model: aiDraftRes.model,
+        mcpVerified: true,
+      };
+    })
+  );
+
+  const validAi = verifiedAiProposals.filter(
+    (p): p is ItineraryProposal => p !== null
+  );
+
+  // Combine: prioritize AI+MCP verified multi-strategy proposals + unique base MCP proposals
+  const merged: ItineraryProposal[] = [];
+  const seenSignatures = new Set<string>();
+  const origSig = getProposalSignature(params.originalStops);
+  seenSignatures.add(origSig);
+
+  // Put conflict-free (0 CLOSED) proposals first, mixing AI+MCP and MCP suggest_fix
+  const candidates = [...validAi, ...params.baseProposals].sort((a, b) => {
+    const aClosed = a.stops.filter((s) => s.status === "CLOSED").length;
+    const bClosed = b.stops.filter((s) => s.status === "CLOSED").length;
+    if (aClosed !== bClosed) return aClosed - bClosed;
+    return b.conflictsResolved - a.conflictsResolved;
+  });
+
+  for (const prop of candidates) {
+    const sig = getProposalSignature(prop.stops);
+    if (seenSignatures.has(sig)) continue;
+    seenSignatures.add(sig);
+    merged.push(prop);
+    if (merged.length >= 4) break;
+  }
+
+  if (merged.length === 0) {
+    return params.baseProposals;
+  }
+
+  // Re-index cleanly as 추천 1, 추천 2, 추천 3...
+  return merged.map((prop, idx) => {
+    const cleanTag = prop.badgeLabel.replace(/^추천\s*\d+\s*·\s*/, "");
+    return {
+      ...prop,
+      code: `추천 ${idx + 1}`,
+      badgeLabel: `추천 ${idx + 1} · ${cleanTag || prop.strategyTag}`,
+    };
+  });
 }
 
 export async function verifyItineraryViaMcp(params: {
@@ -521,10 +841,19 @@ export async function verifyItineraryViaMcp(params: {
         ? `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) ${params.fileName.replace(/\.[^.]+$/, "")}`
         : `${date.replace(/-/g, ".")} (${dayOfWeekLabel}) 서울 여행 일정`);
 
+    const resolvedRemoteDate = remoteResult.date || date;
+    const enhancedAlternatives = await enhanceProposalsWithAiAndMcp({
+      date: resolvedRemoteDate,
+      dayOfWeekLabel,
+      originalStops: remoteResult.stops,
+      baseProposals: remoteResult.alternatives,
+      preferRemoteMcp: true,
+    });
+
     const itinerary: ItineraryPlan = {
       id: `itin-mcp-${Date.now()}`,
       title: autoTitle,
-      date: remoteResult.date || date,
+      date: resolvedRemoteDate,
       dayOfWeekLabel,
       region: "서울특별시",
       sourceLabel: params.fileName
@@ -537,7 +866,7 @@ export async function verifyItineraryViaMcp(params: {
       cautionCount,
       closedCount,
       stops: remoteResult.stops,
-      alternatives: remoteResult.alternatives,
+      alternatives: enhancedAlternatives,
       appliedProposalId: null,
       originalStopsSnapshot: remoteResult.stops,
       pipelineMeta: {
@@ -651,7 +980,18 @@ export async function verifyItineraryViaMcp(params: {
   ).length;
   const conflictCount = closedCount + cautionCount;
 
-  const alternatives = buildProposalsForStops(verifiedStops, matchedRecords, date);
+  const baseAlternatives = buildProposalsForStops(
+    verifiedStops,
+    matchedRecords,
+    date
+  );
+  const alternatives = await enhanceProposalsWithAiAndMcp({
+    date,
+    dayOfWeekLabel,
+    originalStops: verifiedStops,
+    baseProposals: baseAlternatives,
+    preferRemoteMcp: false,
+  });
   const districts = [...new Set(verifiedStops.map((s) => s.district))].slice(
     0,
     2

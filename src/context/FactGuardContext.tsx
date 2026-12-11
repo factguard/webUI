@@ -14,21 +14,26 @@ import type {
   PlaceQueryResponse,
   QueryConversationItem,
 } from "@/lib/types";
-import {
-  buildInitialQueryHistory,
-  buildSavedItineraries,
-} from "@/lib/mcp/seoul-facts";
+import { formatKstTimeShort } from "@/lib/kst-time";
+
+const STORAGE_KEYS = {
+  itineraries: "seoul_factguard_itineraries_v1",
+  activeItineraryId: "seoul_factguard_active_itinerary_v1",
+  queryHistory: "seoul_factguard_query_history_v1",
+} as const;
 
 interface FactGuardContextValue {
   itineraries: ItineraryPlan[];
-  activeItineraryId: string;
-  activeItinerary: ItineraryPlan;
+  activeItineraryId: string | null;
+  activeItinerary: ItineraryPlan | null;
   selectItinerary: (id: string) => void;
   addAndActivateItinerary: (plan: ItineraryPlan, bannerMessage?: string) => void;
+  deleteItinerary: (id: string) => void;
   applyProposal: (itineraryId: string, proposalId: string) => void;
   revertToOriginal: (itineraryId: string) => void;
   queryHistory: QueryConversationItem[];
   appendQueryResult: (response: PlaceQueryResponse) => void;
+  clearQueryHistory: () => void;
   mcpSyncedAt: string;
   mcpMode: "live_mcp" | "deterministic_local";
   mcpTools: McpToolStatus[];
@@ -46,7 +51,7 @@ const DEFAULT_TOOLS: McpToolStatus[] = [
     endpointLabel: "Synced Cache",
     status: "connected",
     latencyMs: 42,
-    lastSyncedAt: "2026.12.12 05:10",
+    lastSyncedAt: "",
     description: "서울시 고궁·박물관·식당 공식 운영시간 및 휴무일",
   },
   {
@@ -55,7 +60,7 @@ const DEFAULT_TOOLS: McpToolStatus[] = [
     endpointLabel: "2026 Calendar",
     status: "connected",
     latencyMs: 28,
-    lastSyncedAt: "2026.12.12 05:10",
+    lastSyncedAt: "",
     description: "법정 공휴일 및 대체공휴일 결정론적 판별",
   },
   {
@@ -64,27 +69,97 @@ const DEFAULT_TOOLS: McpToolStatus[] = [
     endpointLabel: "Transit Graph",
     status: "connected",
     latencyMs: 56,
-    lastSyncedAt: "2026.12.12 05:10",
+    lastSyncedAt: "",
     description: "경유지 간 이동 소요시간 및 동선 최적화",
   },
 ];
 
+function safeReadStorage<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeWriteStorage(key: string, value: unknown): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function FactGuardProvider({ children }: { children: React.ReactNode }) {
-  const [itineraries, setItineraries] = useState<ItineraryPlan[]>(() =>
-    buildSavedItineraries()
+  const [itineraries, setItineraries] = useState<ItineraryPlan[]>([]);
+  const [activeItineraryId, setActiveItineraryId] = useState<string | null>(
+    null
   );
-  const [activeItineraryId, setActiveItineraryId] = useState<string>(
-    "itin-jongno-20261214"
-  );
-  const [queryHistory, setQueryHistory] = useState<QueryConversationItem[]>(() =>
-    buildInitialQueryHistory()
-  );
-  const [mcpSyncedAt, setMcpSyncedAt] = useState<string>("2026.12.12 05:10");
+  const [queryHistory, setQueryHistory] = useState<QueryConversationItem[]>([]);
+  const [storageHydrated, setStorageHydrated] = useState(false);
+
+  const [mcpSyncedAt, setMcpSyncedAt] = useState<string>("동기화 중...");
   const [mcpMode, setMcpMode] = useState<"live_mcp" | "deterministic_local">(
     "deterministic_local"
   );
   const [mcpTools, setMcpTools] = useState<McpToolStatus[]>(DEFAULT_TOOLS);
   const [routingNotice, setRoutingNotice] = useState<string | null>(null);
+
+  // Hydrate user-saved itineraries & queries from localStorage on client mount
+  useEffect(() => {
+    const savedItineraries = safeReadStorage<ItineraryPlan[]>(
+      STORAGE_KEYS.itineraries,
+      []
+    );
+    const savedActiveId = safeReadStorage<string | null>(
+      STORAGE_KEYS.activeItineraryId,
+      null
+    );
+    const savedQueries = safeReadStorage<QueryConversationItem[]>(
+      STORAGE_KEYS.queryHistory,
+      []
+    );
+
+    if (Array.isArray(savedItineraries)) {
+      setItineraries(savedItineraries);
+      if (
+        savedActiveId &&
+        savedItineraries.some((item) => item.id === savedActiveId)
+      ) {
+        setActiveItineraryId(savedActiveId);
+      } else if (savedItineraries.length > 0) {
+        setActiveItineraryId(savedItineraries[0].id);
+      }
+    }
+
+    if (Array.isArray(savedQueries)) {
+      setQueryHistory(savedQueries);
+    }
+
+    setStorageHydrated(true);
+  }, []);
+
+  // Persist user itineraries
+  useEffect(() => {
+    if (!storageHydrated) return;
+    safeWriteStorage(STORAGE_KEYS.itineraries, itineraries);
+  }, [itineraries, storageHydrated]);
+
+  // Persist active itinerary selection
+  useEffect(() => {
+    if (!storageHydrated) return;
+    safeWriteStorage(STORAGE_KEYS.activeItineraryId, activeItineraryId);
+  }, [activeItineraryId, storageHydrated]);
+
+  // Persist user query history
+  useEffect(() => {
+    if (!storageHydrated) return;
+    safeWriteStorage(STORAGE_KEYS.queryHistory, queryHistory);
+  }, [queryHistory, storageHydrated]);
 
   const refreshMcpStatus = useCallback(async () => {
     try {
@@ -101,7 +176,7 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
         setMcpTools(data.tools);
       }
     } catch {
-      // keep default connected status
+      // keep existing status
     }
   }, []);
 
@@ -109,9 +184,13 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
     void refreshMcpStatus();
   }, [refreshMcpStatus]);
 
-  const activeItinerary = useMemo(() => {
+  const activeItinerary = useMemo<ItineraryPlan | null>(() => {
+    if (itineraries.length === 0) return null;
+    if (!activeItineraryId) return itineraries[0];
     return (
-      itineraries.find((item) => item.id === activeItineraryId) ?? itineraries[0]
+      itineraries.find((item) => item.id === activeItineraryId) ??
+      itineraries[0] ??
+      null
     );
   }, [itineraries, activeItineraryId]);
 
@@ -129,6 +208,16 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const deleteItinerary = useCallback((id: string) => {
+    setItineraries((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      setActiveItineraryId((curr) =>
+        curr === id ? (next[0]?.id ?? null) : curr
+      );
+      return next;
+    });
+  }, []);
 
   const applyProposal = useCallback((itineraryId: string, proposalId: string) => {
     setItineraries((prev) =>
@@ -173,18 +262,20 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const appendQueryResult = useCallback((response: PlaceQueryResponse) => {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
     const newItem: QueryConversationItem = {
       id: `qh-${Date.now()}`,
-      createdAt: `${hh}:${mm}`,
+      createdAt: formatKstTimeShort(),
       query: response.query,
       targetDate: response.targetDate,
       targetTime: response.targetTime,
       results: response.results,
+      aiAnswer: response.aiAnswer,
     };
     setQueryHistory((prev) => [newItem, ...prev]);
+  }, []);
+
+  const clearQueryHistory = useCallback(() => {
+    setQueryHistory([]);
   }, []);
 
   const clearRoutingNotice = useCallback(() => {
@@ -198,10 +289,12 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
       activeItinerary,
       selectItinerary,
       addAndActivateItinerary,
+      deleteItinerary,
       applyProposal,
       revertToOriginal,
       queryHistory,
       appendQueryResult,
+      clearQueryHistory,
       mcpSyncedAt,
       mcpMode,
       mcpTools,
@@ -215,10 +308,12 @@ export function FactGuardProvider({ children }: { children: React.ReactNode }) {
       activeItinerary,
       selectItinerary,
       addAndActivateItinerary,
+      deleteItinerary,
       applyProposal,
       revertToOriginal,
       queryHistory,
       appendQueryResult,
+      clearQueryHistory,
       mcpSyncedAt,
       mcpMode,
       mcpTools,

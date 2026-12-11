@@ -115,7 +115,9 @@ webUI/
 │   │   └── StatusBadge.tsx               # OPEN / CAUTION / CLOSED 상태 배지 컴포넌트
 │   ├── context/                          # 클라이언트 전역 상태 관리
 │   │   └── FactGuardContext.tsx          # 일정 목록, 활성 일정, 대안 적용/복원, 질의 기록, MCP 상태
-│   └── lib/                              # 비즈니스 로직, 타입, 라우팅, 파싱, MCP 통신 계층
+│   └── lib/                              # 비즈니스 로직, 타입, 라우팅, 파싱, AI·MCP 통신 계층
+│       ├── ai/                           # OpenAI(gpt-6-luna) 기반 질의응답·추천 엔진
+│       │   └── openai-advisor.ts         # MCP 근거 기반 Q&A 생성 및 다중 대안 일정 초안 생성
 │       ├── mcp/                          # 원격 MCP 프로토콜 클라이언트 및 로컬 팩트 엔진
 │       │   ├── client.ts                 # 장소·일정 검증 오케스트레이션 및 대안 일정 생성
 │       │   ├── remote-mcp.ts             # Streamable HTTP JSON-RPC/SSE MCP 클라이언트
@@ -123,7 +125,8 @@ webUI/
 │       ├── parser/                       # 문서 텍스트 추출 및 일정 구조화 파서
 │       │   ├── ai-itinerary-parser.ts    # LLM(Gemini/OpenAI) 및 내장 한·영/Markdown 일정 파서
 │       │   └── file-extractor.ts         # .txt/.md/.pdf(unpdf) 서버 검증 및 텍스트 추출기
-│       ├── intent-router.ts              # 자연어/첨부파일 의도 분류 및 날짜·시각 추출기
+│       ├── intent-router.ts              # 자연어/첨부파일 의도 분류 및 KST 날짜·시각 추출기
+│       ├── kst-time.ts                   # 전 계층 공통 KST(UTC+9) 날짜·시각 포맷/계산 유틸
 │       ├── types.ts                      # 전 계층 공유 TypeScript 도메인 인터페이스·에러 코드
 │       └── upload-validation.ts          # 허용 확장자(.txt, .pdf, .md)·5MB 용량 공통 검증 유틸
 ├── .env.example                          # 환경 변수 템플릿 (MCP URL, 선택적 AI 파서 키)
@@ -156,23 +159,27 @@ webUI/
 - **`StatusBadge.tsx`**: `OPEN`(초록), `CAUTION`(주황), `CLOSED`(빨강) 3단계 상태를 아이콘과 함께 일관되게 표현합니다.
 
 #### 4) `src/context/` — 전역 상태 관리
-- **`FactGuardContext.tsx`**: 초기 샘플 서울 일정 및 질의 히스토리 제공, 활성 일정 선택, 새 검증 일정 추가 및 자동 라우팅 알림 배너, 대안 일정 반영 시 원본 스냅샷(`originalStopsSnapshot`) 보존 및 원본 되돌리기, MCP 상태 주기적/수동 갱신을 담당합니다.
+- **`FactGuardContext.tsx`**: 초기 더미 데이터 없이 빈 상태로 시작하며, 사용자가 실제로 검증한 일정과 장소 질의 내역만 브라우저 `localStorage`에 자동 저장·복원합니다. 활성 일정 전환, 일정 삭제, 질의 기록 비우기, 대안 일정 반영 시 원본 스냅샷(`originalStopsSnapshot`) 보존 및 원본 되돌리기, KST 기준 MCP 상태 동기화를 담당합니다.
 
 #### 5) `src/lib/` — 핵심 비즈니스 로직 및 도메인 모델
+- **`kst-time.ts`**: Cloudflare Workers(UTC 런타임) 및 브라우저 타임존과 무관하게 항상 한국 표준시(`KST, UTC+9`) 기준으로 현재 날짜(`YYYY-MM-DD`), 요일·상대 날짜(`오늘`/`내일`/`모레`/요일), 동기화·질의 시각(`YYYY.MM.DD HH:mm KST`, `HH:mm KST`)을 계산합니다.
 - **`types.ts`**: `VerificationStatus`, `PlaceVerificationResult`, `ItineraryPlan`, `ItineraryProposal`, `ItineraryErrorCode` 등 클라이언트·서버 전 계층에서 공유하는 타입 계약입니다.
-- **`intent-router.ts`**: 입력 문구와 파일 첨부 여부를 분석해 `place_query`와 `itinerary_verify` 의도를 결정론적으로 분기하고, 날짜(`2026-12-14`, `12월 14일`, `월요일`, `크리스마스`)·시각(`14:40`, `오후 2시 40분`)·특수 질의(야간개장/브레이크타임)를 추출합니다.
+- **`intent-router.ts`**: 입력 문구와 파일 첨부 여부를 분석해 `place_query`와 `itinerary_verify` 의도를 결정론적으로 분기하고, KST 기준 날짜(`2026-12-14`, `12월 14일`, `오늘`/`내일`/`월요일`, `크리스마스`)·시각(`14:40`, `오후 2시 40분`)·특수 질의(야간개장/브레이크타임)를 추출합니다.
 - **`upload-validation.ts`**: 허용 확장자(`.txt`, `.pdf`, `.md`), MIME 타입, 최대 용량(`5MB`), 안내 문구 및 검증 함수를 클라이언트와 서버가 동일 규칙으로 공유하도록 캡슐화합니다.
 
-#### 6) `src/lib/mcp/` — MCP 연동 및 결정론적 팩트 엔진
+#### 6) `src/lib/ai/` — OpenAI + MCP 어드바이저
+- **`openai-advisor.ts`**: `OPENAI_API_KEY`와 `OPENAI_MODEL`(기본 `gpt-6-luna`)을 사용해 ① 자유 질의의 서울 장소 후보 추출, ② MCP 검증 결과만을 근거로 한 자연어 한국어 질의응답 생성, ③ 충돌이 발생한 일정에 대해 서로 다른 전략(동선 최적화·유사 테마 대체·여유 순서 재배치)의 다중 추천안 초안 생성을 수행합니다. 생성된 모든 추천안은 `client.ts`에서 MCP로 교차 검증됩니다.
+
+#### 7) `src/lib/mcp/` — MCP 연동 및 결정론적 팩트 엔진
 - **`remote-mcp.ts`**: Streamable HTTP 기반 JSON-RPC 2.0 / SSE 응답 파싱을 구현합니다. `initialize`, `tools/list`, `tools/call`(`is_open`, `verify_itinerary`, `suggest_fix`)을 호출하고 원격 응답을 WebUI 도메인 스키마로 매핑합니다.
 - **`client.ts`**: 원격 MCP 호출과 로컬 폴백 엔진을 통합 오케스트레이션합니다. 원격 연결 실패 시 자동으로 로컬 결정론적 검증과 `추천 1 · 동선 최적화` / `추천 2 · 유사 고궁 대체` 대안 일정을 생성합니다.
-- **`seoul-facts.ts`**: 서울 주요 고궁·박물관·식당·명소의 운영시간·정기휴무·브레이크타임·좌표 데이터, 2026년 KASI 법정 공휴일·대체공휴일 마스터, ODsay 기반 이동 시간 추정기 및 초기 데모 일정을 제공합니다.
+- **`seoul-facts.ts`**: 서울 주요 고궁·박물관·식당·명소의 운영시간·정기휴무·브레이크타임·좌표 데이터, 2026년 KASI 법정 공휴일·대체공휴일 마스터 및 ODsay 기반 이동 시간 추정기를 제공합니다.
 
-#### 7) `src/lib/parser/` — 파일 텍스트 추출 및 AI 일정 파서
+#### 8) `src/lib/parser/` — 파일 텍스트 추출 및 AI 일정 파서
 - **`file-extractor.ts`**: 업로드된 `.txt`/`.md`의 UTF-8 정규화 및 `.pdf`의 `%PDF` 헤더 검증·`unpdf` 텍스트 추출을 수행하며, 유의미한 텍스트가 부족한 파일은 `UNREADABLE_PDF` / `NO_STOPS_EXTRACTED`로 안전 차단합니다.
 - **`ai-itinerary-parser.ts`**: 외부 LLM(Gemini / OpenAI) JSON 모드 추출을 우선 시도하고, 키 미설정 또는 실패 시 내장 구조화 파서로 폴백합니다. 12h AM/PM·24h·한국어 시간 표기, Markdown 표·리스트 기호 제거, `Activity:`/`Tip:`/`메모:` 하위 줄의 직전 경유지 메모 병합을 처리합니다.
 
-#### 8) 루트 설정 파일
+#### 9) 루트 설정 파일
 - **`open-next.config.ts` & `wrangler.jsonc`**: Next.js 16 App Router 앱을 `@opennextjs/cloudflare`로 번들링해 Cloudflare Workers에 배포하기 위한 어댑터 및 런타임 설정입니다.
 - **`.env.example`**: 원격 MCP 엔드포인트와 선택적 AI 파서 API 키 템플릿을 정의합니다.
 

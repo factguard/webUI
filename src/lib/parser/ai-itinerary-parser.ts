@@ -1,5 +1,11 @@
 import type { ParsedStopInput } from "@/lib/types";
 import { findPlaceByText } from "@/lib/mcp/seoul-facts";
+import {
+  getKstCurrentYear,
+  getKstDateOffsetString,
+  getKstTodayDateString,
+  getKstWeekdayDateString,
+} from "@/lib/kst-time";
 
 export interface ParsedItineraryResult {
   title?: string;
@@ -88,6 +94,8 @@ function stripMarkdownPrefixAndEmphasis(line: string): string {
 }
 
 function extractDateFromText(text: string): string | undefined {
+  const kstYear = getKstCurrentYear();
+
   // 2026-12-14, 2026.12.14, 2026년 12월 14일
   const iso = text.match(/(20\d{2})[.\-/년]\s*(\d{1,2})[.\-/월]\s*(\d{1,2})\s*일?/);
   if (iso) {
@@ -101,7 +109,7 @@ function extractDateFromText(text: string): string | undefined {
   if (engMonthFirst) {
     const month = ENGLISH_MONTHS[engMonthFirst[1].toLowerCase()];
     const day = Number(engMonthFirst[2]);
-    const year = engMonthFirst[3] ? Number(engMonthFirst[3]) : 2026;
+    const year = engMonthFirst[3] ? Number(engMonthFirst[3]) : kstYear;
     if (month && day >= 1 && day <= 31) {
       return `${year}-${pad2(month)}-${pad2(day)}`;
     }
@@ -114,7 +122,7 @@ function extractDateFromText(text: string): string | undefined {
   if (engDayFirst) {
     const day = Number(engDayFirst[1]);
     const month = ENGLISH_MONTHS[engDayFirst[2].toLowerCase()];
-    const year = engDayFirst[3] ? Number(engDayFirst[3]) : 2026;
+    const year = engDayFirst[3] ? Number(engDayFirst[3]) : kstYear;
     if (month && day >= 1 && day <= 31) {
       return `${year}-${pad2(month)}-${pad2(day)}`;
     }
@@ -122,16 +130,19 @@ function extractDateFromText(text: string): string | undefined {
 
   const monthDay = text.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
   if (monthDay) {
-    return `2026-${pad2(Number(monthDay[1]))}-${pad2(Number(monthDay[2]))}`;
+    return `${kstYear}-${pad2(Number(monthDay[1]))}-${pad2(Number(monthDay[2]))}`;
   }
 
-  if (/월요일|\bmonday\b/i.test(text)) return "2026-12-14";
-  if (/화요일|\btuesday\b/i.test(text)) return "2026-12-15";
-  if (/수요일|\bwednesday\b/i.test(text)) return "2026-12-16";
-  if (/목요일|\bthursday\b/i.test(text)) return "2026-12-17";
-  if (/금요일|\bfriday\b/i.test(text)) return "2026-12-18";
-  if (/토요일|\bsaturday\b/i.test(text)) return "2026-12-19";
-  if (/일요일|\bsunday\b/i.test(text)) return "2026-12-20";
+  if (/오늘|\btoday\b/i.test(text)) return getKstTodayDateString();
+  if (/내일|\btomorrow\b/i.test(text)) return getKstDateOffsetString(1);
+  if (/모레/.test(text)) return getKstDateOffsetString(2);
+  if (/월요일|\bmonday\b/i.test(text)) return getKstWeekdayDateString(1);
+  if (/화요일|\btuesday\b/i.test(text)) return getKstWeekdayDateString(2);
+  if (/수요일|\bwednesday\b/i.test(text)) return getKstWeekdayDateString(3);
+  if (/목요일|\bthursday\b/i.test(text)) return getKstWeekdayDateString(4);
+  if (/금요일|\bfriday\b/i.test(text)) return getKstWeekdayDateString(5);
+  if (/토요일|\bsaturday\b/i.test(text)) return getKstWeekdayDateString(6);
+  if (/일요일|\bsunday\b/i.test(text)) return getKstWeekdayDateString(0);
   return undefined;
 }
 
@@ -345,16 +356,42 @@ async function tryExternalLlmItineraryParse(
     "4. Preserve the original placeName faithfully (e.g., 'Gyeongbokgung Palace', 'Bukchon Hanok Village', 'Lunch near Tongin Market or Seochon').",
     "5. NEVER invent places or guess opening hours.",
     'Return ONLY valid JSON: {"title": string | null, "date": "YYYY-MM-DD", "stops": [{"date": "YYYY-MM-DD", "startTime": "HH:mm", "endTime": "HH:mm", "placeName": string, "memo": string | null}]}',
-    `If no date is mentioned, use "${fallbackDate || "2026-12-14"}".`,
+    `If no date is mentioned, use "${fallbackDate || getKstTodayDateString()}".`,
   ].join(" ");
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 15000);
 
   try {
     let rawJsonText = "";
 
-    if (geminiKey) {
+    if (openaiKey) {
+      const model =
+        process.env.OPENAI_PARSER_MODEL ||
+        process.env.OPENAI_MODEL ||
+        "gpt-6-luna";
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openaiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: text.slice(0, 12000) },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        choices?: { message?: { content?: string } }[];
+      };
+      rawJsonText = data.choices?.[0]?.message?.content ?? "";
+    } else if (geminiKey) {
       const model = process.env.GEMINI_PARSER_MODEL || "gemini-2.5-flash";
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
@@ -387,30 +424,6 @@ async function tryExternalLlmItineraryParse(
         candidates?: { content?: { parts?: { text?: string }[] } }[];
       };
       rawJsonText = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    } else if (openaiKey) {
-      const model = process.env.OPENAI_PARSER_MODEL || "gpt-4o-mini";
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${openaiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: text.slice(0, 12000) },
-          ],
-        }),
-        signal: controller.signal,
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as {
-        choices?: { message?: { content?: string } }[];
-      };
-      rawJsonText = data.choices?.[0]?.message?.content ?? "";
     }
 
     if (!rawJsonText) return null;
@@ -431,7 +444,7 @@ async function tryExternalLlmItineraryParse(
     const resolvedDate =
       parsed.date && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
         ? parsed.date
-        : fallbackDate || "2026-12-14";
+        : fallbackDate || getKstTodayDateString();
 
     const stops: ParsedStopInput[] = parsed.stops
       .filter(
@@ -486,7 +499,7 @@ function parseItineraryStructuredDeterministic(
   text: string,
   fallbackDate?: string
 ): ParsedItineraryResult {
-  const date = fallbackDate || extractDateFromText(text) || "2026-12-14";
+  const date = fallbackDate || extractDateFromText(text) || getKstTodayDateString();
   const warnings: string[] = [];
 
   // Extract optional title from top-level Markdown heading

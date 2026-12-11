@@ -19,6 +19,7 @@ import {
   ITINERARY_UPLOAD_HELPER_TEXT,
   validateItineraryFile,
 } from "@/lib/upload-validation";
+import { getKstTodayDateString } from "@/lib/kst-time";
 
 interface ItineraryInputModalProps {
   open: boolean;
@@ -36,7 +37,7 @@ export function ItineraryInputModal({
   onClose,
   onVerified,
 }: ItineraryInputModalProps) {
-  const [date, setDate] = useState("2026-12-14");
+  const [date, setDate] = useState(() => getKstTodayDateString());
   const [title, setTitle] = useState("");
   const [rawText, setRawText] = useState("");
   const [file, setFile] = useState<File | null>(null);

@@ -7,8 +7,11 @@ import {
   ArrowUp,
   FileText,
   Loader2,
+  MessageSquareText,
   Paperclip,
   ShieldCheck,
+  Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { useFactGuard } from "@/context/FactGuardContext";
@@ -28,8 +31,8 @@ import type {
 
 const QUICK_CHIPS = [
   {
-    label: "궁궐 휴무일 확인",
-    query: "12월 14일 월요일 경복궁과 창덕궁 휴무일 비교해 줘",
+    label: "오늘 궁궐 운영 비교",
+    query: "오늘 경복궁과 창덕궁 운영 여부 비교해 줘",
   },
   {
     label: "식당 브레이크타임 조회",
@@ -37,19 +40,42 @@ const QUICK_CHIPS = [
   },
   {
     label: "야간개장 운영 여부",
-    query: "12월 15일 화요일 덕수궁과 경복궁 야간개장 운영 여부 확인해 줘",
+    query: "오늘 덕수궁과 경복궁 야간개장 운영 여부 확인해 줘",
   },
   {
-    label: "종로 코스 자동 검증",
+    label: "월요일 종로 코스 검증",
     query:
-      "12월 14일 월요일 09:30 경복궁 -> 12:00 창덕궁 -> 14:40 광화문 국밥 -> 17:00 청계천 코스 검증해 줘",
+      "월요일 09:30 경복궁 -> 12:00 창덕궁 -> 14:40 광화문 국밥 -> 17:00 청계천 코스 검증해 줘",
   },
 ];
 
+function renderAiSummaryText(summary: string) {
+  return summary.split("\n").map((line, lineIdx) => {
+    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    return (
+      <p key={lineIdx} className={line.trim() === "" ? "h-2" : ""}>
+        {parts.map((part, partIdx) =>
+          part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
+            <strong key={partIdx} className="font-semibold text-slate-900">
+              {part.slice(2, -2)}
+            </strong>
+          ) : (
+            <React.Fragment key={partIdx}>{part}</React.Fragment>
+          )
+        )}
+      </p>
+    );
+  });
+}
+
 export default function QueryPage() {
   const router = useRouter();
-  const { queryHistory, appendQueryResult, addAndActivateItinerary } =
-    useFactGuard();
+  const {
+    queryHistory,
+    appendQueryResult,
+    clearQueryHistory,
+    addAndActivateItinerary,
+  } = useFactGuard();
 
   const [inputText, setInputText] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -231,8 +257,8 @@ export default function QueryPage() {
             <Loader2 className="w-4 h-4 text-[#1D4ED8] animate-spin shrink-0" />
             <span>
               {selectedFile
-                ? "첨부된 일정표에서 텍스트를 추출·AI 파싱하고 원격 MCP로 검증하고 있습니다..."
-                : "MCP 도구(Visit Seoul · KASI 공휴일 · ODsay)에서 공식 운영 데이터를 조회하고 있습니다..."}
+                ? "첨부된 일정표에서 텍스트를 추출·AI 파싱하고 원격 MCP + OpenAI로 대안 일정을 검증하고 있습니다..."
+                : "MCP 도구(Visit Seoul · KASI · ODsay) 공식 데이터를 조회하고 OpenAI 팩트 기반 답변을 생성하고 있습니다..."}
             </span>
           </div>
         )}
@@ -272,6 +298,40 @@ export default function QueryPage() {
           </div>
         )}
 
+        {queryHistory.length === 0 && !loading && (
+          <div className="rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 text-center space-y-3 shadow-2xs">
+            <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-100 text-[#1D4ED8] flex items-center justify-center mx-auto">
+              <MessageSquareText className="w-5 h-5" />
+            </div>
+            <div className="max-w-md mx-auto space-y-1.5">
+              <h2 className="text-base font-bold text-slate-900">
+                서울 장소 운영시간·휴무일을 실시간으로 검증하세요
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                아래 입력창에 궁금한 장소와 날짜(KST 기준)를 입력하거나, 일정표
+                파일(.txt, .pdf, .md)을 첨부해 전체 코스를 검증할 수 있습니다.
+                질의 내역은 사용자가 조회한 항목만 저장됩니다.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {queryHistory.length > 0 && (
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-slate-500">
+              저장된 질의 내역 {queryHistory.length}건
+            </span>
+            <button
+              type="button"
+              onClick={clearQueryHistory}
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-rose-600 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>기록 비우기</span>
+            </button>
+          </div>
+        )}
+
         {queryHistory.map((turn) => {
           const isComparison = turn.results.length >= 2;
           return (
@@ -294,11 +354,34 @@ export default function QueryPage() {
                 </div>
               </div>
 
+              {/* OpenAI Grounded Answer Card (based strictly on MCP facts) */}
+              {turn.aiAnswer && (
+                <div className="rounded-2xl bg-white border border-blue-200/90 p-4 sm:p-5 shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D4ED8]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>AI 팩트 기반 답변</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-semibold text-[#1D4ED8]">
+                        {turn.aiAnswer.model}
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        MCP 검증 데이터 근거
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1">
+                    {renderAiSummaryText(turn.aiAnswer.summary)}
+                  </div>
+                </div>
+              )}
+
               {/* Assistant Deterministic Verification Cards */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[11px] font-semibold text-slate-500">
-                    서울 팩트가드 검증 결과
+                    MCP 공식 검증 근거
                     {isComparison ? ` (${turn.results.length}곳 비교)` : ""}
                   </span>
                   <span className="text-[11px] text-slate-400">

@@ -561,6 +561,8 @@ function mapSuggestFixCandidateToProposal(
     conflictsResolved: Math.max(1, origClosed - newClosed),
     changes,
     stops: recheckedStops,
+    generatedBy: "mcp",
+    mcpVerified: true,
   };
 }
 
@@ -756,6 +758,63 @@ export async function callRemoteMcpItineraryVerify(params: {
     disclaimer: payload.disclaimer,
     date: resolvedDate,
   };
+}
+
+/**
+ * AI가 제안한 대안 일정 초안의 경유지들을 원격 MCP `verify_itinerary`로 교차 검증합니다.
+ */
+export async function verifyStopsViaRemoteMcpOnly(params: {
+  date: string;
+  stops: ParsedStopInput[];
+  idPrefix: string;
+}): Promise<{ ok: true; stops: ItineraryStop[] } | { ok: false }> {
+  const endpoint = getRemoteMcpServerUrl();
+  const mcpStops: McpStopArg[] = params.stops.map((s) => ({
+    place: s.placeName,
+    start: s.startTime,
+    stay_min: calcStayMinutes(s.startTime, s.endTime),
+    date: s.date || params.date,
+  }));
+
+  const verifyCall = await postMcpRpc(
+    endpoint,
+    {
+      jsonrpc: "2.0",
+      id: 30,
+      method: "tools/call",
+      params: {
+        name: "verify_itinerary",
+        arguments: {
+          stops: mcpStops,
+          date: params.date,
+          lang: "ko",
+        },
+      },
+    },
+    undefined,
+    7000
+  );
+
+  if (!verifyCall.ok) return { ok: false };
+  const payload = parseToolContentJson<McpVerifyItineraryPayload>(
+    verifyCall.data?.result
+  );
+  if (!payload || !Array.isArray(payload.segments) || payload.segments.length === 0) {
+    return { ok: false };
+  }
+
+  const resolvedDate = payload.date || params.date;
+  const stops = mapMcpSegmentsToStops(
+    payload.segments,
+    params.stops,
+    resolvedDate,
+    params.idPrefix
+  ).map((stop) => ({
+    ...stop,
+    statusLabel: stop.status === "OPEN" ? "검증 완료" : stop.statusLabel,
+  }));
+
+  return { ok: true, stops };
 }
 
 export async function callRemoteMcpIsOpen(params: {

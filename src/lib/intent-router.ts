@@ -1,5 +1,11 @@
 import type { IntentType } from "@/lib/types";
 import { findAllMatchingPlaces } from "@/lib/mcp/seoul-facts";
+import {
+  getKstCurrentYear,
+  getKstDateOffsetString,
+  getKstTodayDateString,
+  getKstWeekdayDateString,
+} from "@/lib/kst-time";
 
 export interface ParsedIntentResult {
   intent: IntentType;
@@ -24,8 +30,9 @@ export function classifyIntent(
   const text = rawText.trim();
   const matchedPlaces = findAllMatchingPlaces(text);
 
-  // Extract date (e.g. 2026-12-14, 2026.12.14, 12월 14일, 월요일, 화요일 등)
+  // Extract date in KST (e.g. 2026-12-14, 12월 14일, 오늘, 내일, 월요일 등)
   let extractedDate: string | undefined;
+  const kstYear = getKstCurrentYear();
   const isoMatch = text.match(/(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
   if (isoMatch) {
     const [, y, m, d] = isoMatch;
@@ -34,23 +41,29 @@ export function classifyIntent(
     const krDateMatch = text.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
     if (krDateMatch) {
       const [, m, d] = krDateMatch;
-      extractedDate = `2026-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
-    } else if (/월요일|월요/.test(text)) {
-      extractedDate = "2026-12-14";
-    } else if (/화요일|화요/.test(text)) {
-      extractedDate = "2026-12-15";
-    } else if (/수요일|수요/.test(text)) {
-      extractedDate = "2026-12-16";
-    } else if (/목요일|목요/.test(text)) {
-      extractedDate = "2026-12-17";
-    } else if (/금요일|금요/.test(text)) {
-      extractedDate = "2026-12-18";
-    } else if (/토요일|토요/.test(text)) {
-      extractedDate = "2026-12-19";
-    } else if (/일요일|일요/.test(text)) {
-      extractedDate = "2026-12-20";
+      extractedDate = `${kstYear}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    } else if (/오늘|\btoday\b/i.test(text)) {
+      extractedDate = getKstTodayDateString();
+    } else if (/내일|\btomorrow\b/i.test(text)) {
+      extractedDate = getKstDateOffsetString(1);
+    } else if (/모레/.test(text)) {
+      extractedDate = getKstDateOffsetString(2);
+    } else if (/월요일|월요|\bmonday\b/i.test(text)) {
+      extractedDate = getKstWeekdayDateString(1);
+    } else if (/화요일|화요|\btuesday\b/i.test(text)) {
+      extractedDate = getKstWeekdayDateString(2);
+    } else if (/수요일|수요|\bwednesday\b/i.test(text)) {
+      extractedDate = getKstWeekdayDateString(3);
+    } else if (/목요일|목요|\bthursday\b/i.test(text)) {
+      extractedDate = getKstWeekdayDateString(4);
+    } else if (/금요일|금요|\bfriday\b/i.test(text)) {
+      extractedDate = getKstWeekdayDateString(5);
+    } else if (/토요일|토요|\bsaturday\b/i.test(text)) {
+      extractedDate = getKstWeekdayDateString(6);
+    } else if (/일요일|일요|\bsunday\b/i.test(text)) {
+      extractedDate = getKstWeekdayDateString(0);
     } else if (/크리스마스|성탄절/.test(text)) {
-      extractedDate = "2026-12-25";
+      extractedDate = `${kstYear}-12-25`;
     }
   }
 
@@ -81,7 +94,7 @@ export function classifyIntent(
       intent: "itinerary_verify",
       confidenceReason:
         "일정표(TXT, PDF, MD) 파일이 첨부되어 AI 파싱 후 MCP 전체 코스 자동 검증을 실행했습니다.",
-      extractedDate: extractedDate ?? "2026-12-14",
+      extractedDate: extractedDate ?? getKstTodayDateString(),
       extractedTime,
       extractedPlaces: matchedPlaces.map((p) => p.name),
       isNightQuery,
@@ -108,7 +121,7 @@ export function classifyIntent(
     return {
       intent: "itinerary_verify",
       confidenceReason: "다중 시간대·경유지 코스가 감지되어 여행 일정 검증 타임라인 모드로 분기합니다.",
-      extractedDate: extractedDate ?? "2026-12-14",
+      extractedDate: extractedDate ?? getKstTodayDateString(),
       extractedTime,
       extractedPlaces: matchedPlaces.map((p) => p.name),
       isNightQuery,
@@ -119,7 +132,7 @@ export function classifyIntent(
   return {
     intent: "place_query",
     confidenceReason: "장소 운영 정보 실시간 질의 모드로 처리합니다.",
-    extractedDate: extractedDate ?? "2026-12-14",
+    extractedDate: extractedDate ?? getKstTodayDateString(),
     extractedTime,
     extractedPlaces: matchedPlaces.map((p) => p.name),
     isNightQuery,
